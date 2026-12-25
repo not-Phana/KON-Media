@@ -33,6 +33,24 @@ export function getCustomBackendUrl() {
   return localStorage.getItem("kon_backend_url") || "";
 }
 
+export function isCloudBackend() {
+  if (typeof window === "undefined") return false;
+  const custom = getCustomBackendUrl().trim();
+  const isLocalHost = (hostname) => {
+    const h = (hostname || "").toLowerCase();
+    return h === "localhost" || h === "127.0.0.1" || h === "::1" || h === "[::1]";
+  };
+  if (custom) {
+    try {
+      const parsed = new URL(custom);
+      return !isLocalHost(parsed.hostname);
+    } catch {
+      return true;
+    }
+  }
+  return !isLocalHost(window.location.hostname);
+}
+
 export async function fetchHealth() {
   const res = await fetch(`${API_BASE}/health`);
   if (!res.ok) throw new Error("Backend service unreachable");
@@ -386,6 +404,7 @@ export async function openFileInExplorer(filePath) {
 }
 
 export function getDownloadUrl(filename) {
+  if (!filename) return "";
   return `${API_BASE}/downloads/${encodeURIComponent(filename)}`;
 }
 

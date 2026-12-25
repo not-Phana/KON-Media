@@ -1,6 +1,11 @@
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import Header from "./components/Header";
-import { X } from "lucide-react";
+import { X, Download } from "lucide-react";
+import {
+  resolveItemDownloadUrl,
+  getItemFilename,
+  saveFileToDevice,
+} from "./utils/deviceDownload";
 import UrlInputBar from "./components/UrlInputBar";
 import SearchResultsCard from "./components/SearchResultsCard";
 import MediaPreviewCard from "./components/MediaPreviewCard";
@@ -166,6 +171,38 @@ export default function App() {
   const [activeTasks, setActiveTasks] = useState([]);
   const [history, setHistory] = useState([]);
   const [toast, setToast] = useState(null);
+  const toastTimerRef = useRef(null);
+  const showToast = useCallback((nextToast, durationMs = 4000) => {
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    setToast(nextToast);
+    if (nextToast && durationMs > 0) {
+      toastTimerRef.current = setTimeout(() => {
+        setToast(null);
+        toastTimerRef.current = null;
+      }, durationMs);
+    }
+  }, []);
+
+  const [autoSaveToDevice, setAutoSaveToDevice] = useState(() => {
+    try {
+      const saved = localStorage.getItem("kon_auto_save_device");
+      return saved === null ? true : saved === "true";
+    } catch {
+      return true;
+    }
+  });
+  const autoSaveToDeviceRef = useRef(autoSaveToDevice);
+  const autoSavedTaskIdsRef = useRef(new Set());
+
+  useEffect(() => {
+    autoSaveToDeviceRef.current = autoSaveToDevice;
+    try {
+      localStorage.setItem("kon_auto_save_device", String(autoSaveToDevice));
+    } catch (_) {}
+  }, [autoSaveToDevice]);
 
   // Persistent Built-in Audio Player State
   const [currentTrack, setCurrentTrack] = useState(() => {
@@ -786,6 +823,37 @@ export default function App() {
         );
         // Refresh persistent history
         fetchHistory().then(setHistory).catch(() => {});
+
+        if (event.data.status === "completed") {
+          const downloadUrl = resolveItemDownloadUrl(event.data);
+          const filename = getItemFilename(event.data);
+          if (downloadUrl && !autoSavedTaskIdsRef.current.has(event.data.id)) {
+            autoSavedTaskIdsRef.current.add(event.data.id);
+            const titleLabel = event.data.title || filename || "file";
+            if (autoSaveToDeviceRef.current) {
+              saveFileToDevice(downloadUrl, filename);
+              showToast(
+                {
+                  message: `Ready: ${titleLabel} — tap Save if it didn't start automatically.`,
+                  type: "success",
+                  downloadUrl,
+                  filename,
+                },
+                12000
+              );
+            } else {
+              showToast(
+                {
+                  message: `Download ready: ${titleLabel}`,
+                  type: "success",
+                  downloadUrl,
+                  filename,
+                },
+                12000
+              );
+            }
+          }
+        }
       } else if (event.type === "task_dismissed") {
         pendingUpdatesRef.current.delete(event.data.id);
         setActiveTasks((prev) => prev.filter((t) => t.id !== event.data.id));
@@ -797,8 +865,11 @@ export default function App() {
       if (rafIdRef.current) {
         cancelAnimationFrame(rafIdRef.current);
       }
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+      }
     };
-  }, [loadInitialData, flushUpdates]);
+  }, [loadInitialData, flushUpdates, showToast]);
 
   // Synchronize color scheme and theme attribute across the DOM per Modern Web Guidance
   useEffect(() => {
@@ -1019,18 +1090,24 @@ export default function App() {
         duration: candidate.duration,
       });
 
-      setToast({
-        message: `Queued ${isAudio ? "Song (MP3)" : "Video (MP4)"}: ${effectiveTitle}`,
-        type: "success",
-      });
-      setTimeout(() => setToast(null), 4000);
+      showToast(
+        {
+          message: autoSaveToDeviceRef.current
+            ? `Queued ${isAudio ? "Song (MP3)" : "Video (MP4)"}: ${effectiveTitle} — will save to your device when ready`
+            : `Queued ${isAudio ? "Song (MP3)" : "Video (MP4)"}: ${effectiveTitle} — tap Save when ready`,
+          type: "success",
+        },
+        4500
+      );
       return res;
     } catch (err) {
-      setToast({
-        message: `Could not queue download: ${err.message}`,
-        type: "error",
-      });
-      setTimeout(() => setToast(null), 4000);
+      showToast(
+        {
+          message: `Could not queue download: ${err.message}`,
+          type: "error",
+        },
+        4500
+      );
       throw err;
     }
   };
@@ -1063,8 +1140,24 @@ export default function App() {
       await queueDownload(downloadOpts);
       // Dismiss preview once queued
       setAnalyzedMedia(null);
+      showToast(
+        {
+          message: autoSaveToDeviceRef.current
+            ? `Download started: ${downloadOpts?.title || "Media"} — will save when ready`
+            : `Download started: ${downloadOpts?.title || "Media"} — open Downloads to Save`,
+          type: "success",
+        },
+        4500
+      );
     } catch (err) {
       setAnalyzeError(err.message || "Could not queue download");
+      showToast(
+        {
+          message: `Could not start download: ${err.message || "Unknown error"}`,
+          type: "error",
+        },
+        4500
+      );
     }
   };
 
@@ -1210,7 +1303,7 @@ export default function App() {
   };
 
   return (
-    <div className={`min-h-screen ${glassMode || customWallpaper ? "bg-transparent" : "bg-[var(--bg-main)]"} text-[var(--text-primary)] transition-colors duration-250 flex flex-col justify-between relative overflow-x-hidden`}>
+    <div className={`min-h-dvh ${glassMode || customWallpaper ? "bg-transparent" : "bg-[var(--bg-main)]"} text-[var(--text-primary)] transition-colors duration-250 flex flex-col justify-between relative overflow-x-hidden`}>
       {/* Custom Wallpaper Backdrop OR Living Ambient Artwork Reflection Backdrop for Glass Mode */}
       {customWallpaper ? (
         <div
@@ -1242,7 +1335,7 @@ export default function App() {
           aria-hidden="true"
         />
       )}
-      <div className={`relative z-10 w-full px-0 py-2 sm:py-3 ${currentTrack ? "pb-28" : ""}`}>
+      <div className={`relative z-10 w-full px-2 sm:px-0 py-2 sm:py-3 ${currentTrack ? "pb-36 md:pb-28" : ""}`}>
         {/* 3-Column Workstation Layout */}
         <div className="flex items-start gap-3 xl:gap-5 w-full px-0">
           {/* Left Sidebar: Navigation, Engine Switcher & Autonomous Learning */}
@@ -1316,6 +1409,7 @@ export default function App() {
                 onDirectDownload={handleDirectDownload}
                 onOpenFile={handleOpenFile}
                 history={history}
+                activeTasks={activeTasks}
                 onNavigateToSearch={() => setActiveView("search")}
                 onPlayVideo={handlePlayVideo}
               />
@@ -1457,6 +1551,7 @@ export default function App() {
             queueIndex={queueIndex}
             onToggleQueue={() => setIsQueueOpen((prev) => !prev)}
             activeTasks={activeTasks}
+            history={history}
             onCancelTask={handleCancelTask}
             onOpenFile={handleOpenFile}
             lyricsData={lyricsData}
@@ -1471,7 +1566,7 @@ export default function App() {
       {/* Footer */}
       <footer className="border-t border-slate-200/60 py-6 text-center text-xs text-[#64748B] font-medium">
         <p className="m-0">
-          KON Media · Tactile Neumorphic Desktop Toolkit · Local-First Architecture · Windows 11
+          KON Media · Local-First &amp; Cloud Media Toolkit · Download &amp; Stream
         </p>
       </footer>
 
@@ -1488,6 +1583,8 @@ export default function App() {
         onToggleGlassMode={handleToggleGlassMode}
         customWallpaper={customWallpaper}
         onSelectWallpaper={handleSelectWallpaper}
+        autoSaveToDevice={autoSaveToDevice}
+        onToggleAutoSaveToDevice={setAutoSaveToDevice}
       />
 
       {/* KON Search 1.2 Rei Model Spotlight Modal */}
@@ -1543,6 +1640,7 @@ export default function App() {
         onDirectDownload={handleDirectDownload}
         onOpenFile={handleOpenFile}
         history={history}
+        activeTasks={activeTasks}
       />
 
       {/* Full-Screen / Theater Lyrics Experience */}
@@ -1571,8 +1669,12 @@ export default function App() {
 
       {/* Interactive Toast Notification with Pop-Up Physics */}
       {toast && (
-        <div className="fixed bottom-6 right-6 z-50 max-w-md p-4 rounded-2xl neu-card shadow-2xl flex items-center justify-between gap-3.5 neu-toast-pop neu-popup-aura text-[#1E293B] dark:text-[#F8FAFC] border border-[#0084FF]/25 overflow-hidden">
-          <div className="flex items-center gap-3 min-w-0">
+        <div
+          className={`fixed left-4 right-4 sm:left-auto sm:right-6 z-50 sm:max-w-md p-3.5 sm:p-4 rounded-2xl neu-card shadow-2xl flex items-center justify-between gap-3 neu-toast-pop neu-popup-aura text-[#1E293B] dark:text-[#F8FAFC] border border-[#0084FF]/25 overflow-hidden ${
+            currentTrack ? "bottom-36 md:bottom-24" : "bottom-24 sm:bottom-6"
+          }`}
+        >
+          <div className="flex items-center gap-3 min-w-0 flex-1">
             <span
               className={`w-1.5 self-stretch rounded-full shrink-0 ${
                 toast.type === "success"
@@ -1582,16 +1684,31 @@ export default function App() {
                   : "bg-[#0084FF] shadow-[0_0_8px_rgba(0,132,255,0.6)]"
               }`}
             />
-            <span className="text-xs font-semibold leading-relaxed">
+            <span className="text-xs font-semibold leading-relaxed break-words">
               {toast.message}
             </span>
           </div>
-          <button
-            onClick={() => setToast(null)}
-            className="neu-raised p-1.5 text-[#64748B] hover:text-[#1E293B] dark:hover:text-[#F8FAFC] cursor-pointer shrink-0 rounded-xl neu-btn-elastic group"
-          >
-            <X className="w-3.5 h-3.5 transition-transform duration-200 group-hover:rotate-90" />
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {toast.downloadUrl && (
+              <a
+                href={toast.downloadUrl}
+                download={toast.filename || true}
+                rel="noopener"
+                className="neu-accent px-3 py-1.5 rounded-xl text-xs font-bold text-white flex items-center gap-1.5 no-underline cursor-pointer"
+                title="Save file to device / phone"
+              >
+                <Download className="w-3.5 h-3.5 text-white" />
+                <span>Save</span>
+              </a>
+            )}
+            <button
+              onClick={() => showToast(null, 0)}
+              className="neu-raised p-1.5 text-[#64748B] hover:text-[#1E293B] dark:hover:text-[#F8FAFC] cursor-pointer shrink-0 rounded-xl neu-btn-elastic group"
+              aria-label="Dismiss notification"
+            >
+              <X className="w-3.5 h-3.5 transition-transform duration-200 group-hover:rotate-90" />
+            </button>
+          </div>
         </div>
       )}
     </div>

@@ -213,7 +213,7 @@ export default function VideoPlayerModal({
     return (
       <div
         ref={containerRef}
-        className="fixed bottom-24 right-6 z-50 w-84 sm:w-96 rounded-2xl neu-raised border border-[#EF4444]/40 shadow-[0_12px_40px_rgba(0,0,0,0.65)] overflow-hidden backdrop-blur-xl bg-[#1E293B]/95 text-white transition-all duration-300 select-none animate-in fade-in slide-in-from-bottom-4"
+        className="fixed bottom-24 right-4 sm:right-6 z-50 w-[calc(100vw-2rem)] max-w-84 sm:w-96 sm:max-w-none rounded-2xl neu-raised border border-[#EF4444]/40 shadow-[0_12px_40px_rgba(0,0,0,0.65)] overflow-hidden backdrop-blur-xl bg-[#1E293B]/95 text-white transition-all duration-300 select-none animate-in fade-in slide-in-from-bottom-4"
       >
         {/* Top Mini Header */}
         <div className="flex items-center justify-between px-3.5 py-2 bg-black/50 border-b border-white/10 text-xs">
@@ -287,6 +287,7 @@ export default function VideoPlayerModal({
       <div
         ref={containerRef}
         onMouseMove={resetHideTimer}
+        onTouchStart={resetHideTimer}
         className="relative w-full max-w-5xl rounded-3xl overflow-hidden neu-raised border border-white/10 shadow-[0_25px_70px_rgba(0,0,0,0.85)] bg-black flex flex-col group"
       >
         {/* Top Header Overlay */}

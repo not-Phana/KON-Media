@@ -14,6 +14,7 @@ from pathlib import Path
 import threading
 import uuid
 from typing import Any, Dict, List, Optional
+from urllib.parse import quote
 
 from backend.config import DOWNLOADS_DIR, MAX_CONCURRENT_DOWNLOADS
 from backend.engine.media_engine import (
@@ -262,15 +263,27 @@ class TaskManager:
 
             # Locate downloaded file with task_id prefix
             matching_files = glob.glob(str(dest_dir / f"{task_id}.*"))
-            # Filter out temporary leftover files
+            # Filter out temporary and sidecar leftover files
+            ignored_suffixes = (
+                ".part", ".ytdl", ".temp", ".jpg", ".jpeg", ".png",
+                ".webp", ".json", ".description", ".vtt", ".srt", ".lrc",
+            )
             valid_files = [
                 f for f in matching_files
-                if not f.endswith((".part", ".ytdl", ".temp"))
+                if not f.lower().endswith(ignored_suffixes) and Path(f).is_file()
             ]
 
             if not valid_files:
                 raise MediaEngineError("Download completed but output media file was not found.")
 
+            preferred_ext = f".{(task.get('merge_output_format') or task.get('ext') or '').lstrip('.').lower()}"
+            valid_files.sort(
+                key=lambda f: (
+                    1 if (preferred_ext != "." and f.lower().endswith(preferred_ext)) else 0,
+                    Path(f).stat().st_size,
+                ),
+                reverse=True,
+            )
             source_file = Path(valid_files[0])
             actual_ext = source_file.suffix or final_ext
             clean_ext = actual_ext.lstrip(".")
@@ -321,6 +334,7 @@ class TaskManager:
             task["percentage"] = 100.0
             task["file_path"] = str(final_dest)
             task["filename"] = final_dest.name
+            task["download_url"] = f"/api/downloads/{quote(final_dest.name, safe='')}"
             task["filesize"] = final_dest.stat().st_size
             task["ext"] = actual_ext.lstrip(".")
             task["actual_ext"] = actual_ext.lstrip(".")

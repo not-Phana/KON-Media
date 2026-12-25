@@ -18,7 +18,12 @@ import {
   Play,
   Pause,
 } from "lucide-react";
-import { getDownloadUrl } from "../api";
+import { isCloudBackend } from "../api";
+import {
+  resolveItemDownloadUrl,
+  getItemFilename,
+  isMobileDevice,
+} from "../utils/deviceDownload";
 
 const getPlatformInfo = (url) => {
   if (!url) return { name: "Web", color: "#64748B" };
@@ -160,9 +165,9 @@ const TaskCard = React.memo(function TaskCard({
 
   return (
     <div className="neu-raised p-4 rounded-2xl space-y-3 transition-colors duration-200 neu-card-hover neu-stagger-item">
-      <div className="flex items-start justify-between gap-3">
+      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
         {/* Left: Thumbnail & Media Info */}
-        <div className="flex items-start gap-3.5 min-w-0 flex-1">
+        <div className="flex items-start gap-3.5 min-w-0 flex-1 w-full">
           <div className="w-14 h-14 rounded-xl neu-recessed p-1 flex items-center justify-center shrink-0 overflow-hidden">
             {task.thumbnail ? (
               <img
@@ -222,7 +227,7 @@ const TaskCard = React.memo(function TaskCard({
         </div>
 
         {/* Right: Status Badge & Actions */}
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center justify-end gap-2 shrink-0 self-stretch sm:self-start">
           {getStatusBadge()}
 
           {/* Active cancel action */}
@@ -282,23 +287,29 @@ const TaskCard = React.memo(function TaskCard({
                 </button>
               )}
 
-              {task.filename && (
-                <a
-                  href={getDownloadUrl(task.filename)}
-                  download={task.filename}
-                  className="neu-accent flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold cursor-pointer no-underline rounded-xl"
-                  title="Save to browser downloads"
-                >
-                  <Download className="w-3.5 h-3.5 text-white" />
-                  <span>Save</span>
-                </a>
-              )}
+              {(() => {
+                const dlUrl = resolveItemDownloadUrl(task);
+                const dlName = getItemFilename(task);
+                if (!dlUrl) return null;
+                return (
+                  <a
+                    href={dlUrl}
+                    download={dlName || true}
+                    rel="noopener"
+                    className="neu-accent flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold cursor-pointer no-underline rounded-xl text-white"
+                    title="Save to device / phone"
+                  >
+                    <Download className="w-3.5 h-3.5 text-white" />
+                    <span>Save</span>
+                  </a>
+                );
+              })()}
 
-              {task.file_path && onOpenFile && (
+              {task.file_path && onOpenFile && !isCloudBackend() && !isMobileDevice() && (
                 <button
                   onClick={() => onOpenFolderClick(task.file_path, task.id)}
                   disabled={openingTaskId === task.id}
-                  className="neu-raised flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#334155] hover:text-[#0084FF] cursor-pointer disabled:opacity-50 rounded-xl"
+                  className="neu-raised hidden lg:inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#334155] hover:text-[#0084FF] cursor-pointer disabled:opacity-50 rounded-xl"
                   title="Show in Windows File Explorer"
                 >
                   <FolderOpen className="w-3.5 h-3.5 text-[#0084FF]" />

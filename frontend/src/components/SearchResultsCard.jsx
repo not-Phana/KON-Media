@@ -25,6 +25,12 @@ import {
   AlertCircle,
   FolderOpen,
 } from "lucide-react";
+import { isCloudBackend } from "../api";
+import {
+  resolveItemDownloadUrl,
+  getItemFilename,
+  isMobileDevice,
+} from "../utils/deviceDownload";
 
 /**
  * Matches a search candidate item against an active task or history item.
@@ -117,20 +123,52 @@ function DownloadActionButton({
     );
   }
 
-  // 4. Completed / Downloaded state with quick folder reveal & re-download
+  // 4. Completed / Downloaded state with direct Save-to-device link & optional desktop folder reveal
   if (status === "completed") {
+    const dlUrl = resolveItemDownloadUrl(statusInfo.task);
+    const dlName = getItemFilename(statusInfo.task);
+    const showFolder = Boolean(filePath && onOpenFile && !isCloudBackend() && !isMobileDevice());
+
     return (
       <div className="flex items-center gap-1.5 animate-fade-in">
-        <button
-          type="button"
-          onClick={() => filePath && onOpenFile && onOpenFile(filePath)}
-          className="neu-recessed px-3.5 py-2.5 flex items-center gap-2 text-xs font-bold text-[#10B981] rounded-xl border border-[#10B981]/35 hover:border-[#10B981]/60 hover:bg-[#10B981]/10 transition-all cursor-pointer group shadow-[0_0_12px_rgba(16,185,129,0.15)]"
-          title={`${itemTypeLabel} downloaded! Click to reveal in folder`}
-        >
-          <CheckCircle2 className="w-3.5 h-3.5 text-[#10B981] shrink-0" />
-          <span>{isAudio ? (isSong ? "Song Ready" : "Audio Ready") : "MP4 Ready"}</span>
-          <FolderOpen className="w-3 h-3 text-[#10B981] opacity-75 group-hover:opacity-100 transition-opacity ml-0.5" />
-        </button>
+        {dlUrl ? (
+          <a
+            href={dlUrl}
+            download={dlName || true}
+            rel="noopener"
+            className="neu-accent px-3.5 py-2.5 flex items-center gap-2 text-xs font-bold text-white rounded-xl hover:brightness-110 transition-all cursor-pointer no-underline shadow-[0_0_12px_rgba(0,132,255,0.2)]"
+            title={`Save ${itemTypeLabel.toLowerCase()} to your device / phone`}
+          >
+            <Download className="w-3.5 h-3.5 text-white shrink-0" />
+            <span>Save {isAudio ? (isSong ? "Song" : "Audio") : "MP4"}</span>
+          </a>
+        ) : showFolder ? (
+          <button
+            type="button"
+            onClick={() => onOpenFile(filePath)}
+            className="neu-recessed px-3.5 py-2.5 flex items-center gap-2 text-xs font-bold text-[#10B981] rounded-xl border border-[#10B981]/35 hover:border-[#10B981]/60 hover:bg-[#10B981]/10 transition-all cursor-pointer group shadow-[0_0_12px_rgba(16,185,129,0.15)]"
+            title={`${itemTypeLabel} downloaded! Click to reveal in folder`}
+          >
+            <CheckCircle2 className="w-3.5 h-3.5 text-[#10B981] shrink-0" />
+            <span>{isAudio ? (isSong ? "Song Ready" : "Audio Ready") : "MP4 Ready"}</span>
+            <FolderOpen className="w-3 h-3 text-[#10B981] opacity-75 group-hover:opacity-100 transition-opacity ml-0.5" />
+          </button>
+        ) : (
+          <span className="neu-recessed px-3.5 py-2.5 flex items-center gap-2 text-xs font-bold text-[#10B981] rounded-xl border border-[#10B981]/35">
+            <CheckCircle2 className="w-3.5 h-3.5 text-[#10B981] shrink-0" />
+            <span>Ready</span>
+          </span>
+        )}
+        {dlUrl && showFolder && (
+          <button
+            type="button"
+            onClick={() => onOpenFile(filePath)}
+            className="neu-raised hidden lg:inline-flex p-2.5 text-[#10B981] hover:bg-[#10B981]/10 rounded-xl cursor-pointer text-xs transition-colors"
+            title="Show in Windows File Explorer"
+          >
+            <FolderOpen className="w-3.5 h-3.5" />
+          </button>
+        )}
         <button
           type="button"
           onClick={() => onDownload(candidate, mediaType, true)}

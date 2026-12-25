@@ -28,7 +28,11 @@ from backend.security.url_guard import (
     SecurityValidationError,
     detect_spotify_source,
 )
-from backend.storage.file_manager import open_in_file_explorer
+from backend.storage.file_manager import (
+    open_in_file_explorer,
+    guess_media_mime_type,
+    build_content_disposition,
+)
 from backend.storage.storage import HistoryStore, SettingsStore
 from backend.tasks.task_manager import TaskManager
 
@@ -707,6 +711,7 @@ async def get_download_history():
             e["file_exists"] = file_on_disk
             if file_on_disk:
                 e["stream_url"] = f"/api/stream/{quote(filename)}"
+                e["download_url"] = f"/api/downloads/{quote(filename, safe='')}"
                 e["is_local"] = True
         entries.append(e)
 
@@ -734,6 +739,7 @@ async def get_download_history():
                         "file_exists": True,
                         "is_local": True,
                         "stream_url": f"/api/stream/{quote(item.name)}",
+                        "download_url": f"/api/downloads/{quote(item.name, safe='')}",
                     })
         except Exception as scan_err:
             log.warning("Could not scan downloads directory for extra files: %s", scan_err)
@@ -804,17 +810,21 @@ async def download_file_to_browser(filename: str):
     if not target.exists() or not target.is_file():
         raise HTTPException(status_code=404, detail="File not found on disk.")
 
+    media_type = guess_media_mime_type(target)
     return FileResponse(
         path=str(target),
-        filename=target.name,
-        media_type="application/octet-stream",
+        media_type=media_type,
+        headers={
+            "Content-Disposition": build_content_disposition(target.name, "attachment"),
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "private, max-age=3600",
+        },
     )
 
 
 @router.get("/stream/{filename:path}")
 async def stream_media_file(filename: str):
     """Stream a downloaded media file directly for in-browser playback."""
-    import mimetypes
     configured_dir = Path(settings_store.get_settings().get("downloads_dir", str(DOWNLOADS_DIR)))
     target = (configured_dir / filename).resolve()
     if not target.is_relative_to(configured_dir.resolve()):
@@ -822,10 +832,13 @@ async def stream_media_file(filename: str):
     if not target.exists() or not target.is_file():
         raise HTTPException(status_code=404, detail="File not found on disk.")
 
-    mime, _ = mimetypes.guess_type(str(target))
+    media_type = guess_media_mime_type(target)
     return FileResponse(
         path=str(target),
-        media_type=mime or "video/mp4",
+        media_type=media_type,
+        headers={
+            "X-Content-Type-Options": "nosniff",
+        },
     )
 
 

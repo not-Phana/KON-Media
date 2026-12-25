@@ -15,6 +15,11 @@ import {
   Sparkles,
   ExternalLink,
 } from "lucide-react";
+import {
+  findCompletedDownload,
+  resolveItemDownloadUrl,
+  getItemFilename,
+} from "../utils/deviceDownload";
 
 function formatDuration(seconds) {
   if (!seconds || seconds <= 0) return "";
@@ -36,6 +41,7 @@ export default function LibraryWorkspace({
   onDirectDownload,
   onOpenFile,
   history = [],
+  activeTasks = [],
   onNavigateToSearch,
   onPlayVideo,
 }) {
@@ -168,11 +174,14 @@ export default function LibraryWorkspace({
             const isThisPlaying =
               currentTrack &&
               (currentTrack.id === track.id || currentTrack.url === track.url);
-            const isDownloaded = history.some(
+            const completedRecord = findCompletedDownload(track, history, activeTasks);
+            const isDownloaded = Boolean(completedRecord) || history.some(
               (h) =>
                 (h.url === track.url || (track.id && h.url?.includes(track.id))) &&
                 h.status === "completed"
             );
+            const saveUrl = resolveItemDownloadUrl(completedRecord);
+            const saveFilename = getItemFilename(completedRecord);
 
             return (
               <div
@@ -301,16 +310,28 @@ export default function LibraryWorkspace({
                     </button>
                   )}
 
-                  {/* Direct Download Button */}
-                  {onDirectDownload && (
-                    <button
-                      type="button"
-                      onClick={() => onDirectDownload(track, "audio")}
-                      className="neu-raised p-2 rounded-xl text-[#64748B] hover:text-[#0084FF] cursor-pointer transition-colors"
-                      title="Download song as MP3"
+                  {/* Direct Save-to-device when downloaded, or queue server download otherwise */}
+                  {saveUrl ? (
+                    <a
+                      href={saveUrl}
+                      download={saveFilename || true}
+                      rel="noopener"
+                      className="neu-accent p-2 rounded-xl text-white cursor-pointer transition-colors no-underline inline-flex items-center justify-center"
+                      title="Save MP3 to device / phone"
                     >
-                      <Download className="w-4 h-4" />
-                    </button>
+                      <Download className="w-4 h-4 text-white" />
+                    </a>
+                  ) : (
+                    onDirectDownload && (
+                      <button
+                        type="button"
+                        onClick={() => onDirectDownload(track, "audio")}
+                        className="neu-raised p-2 rounded-xl text-[#64748B] hover:text-[#0084FF] cursor-pointer transition-colors"
+                        title="Download song as MP3"
+                      >
+                        <Download className="w-4 h-4" />
+                      </button>
+                    )
                   )}
                 </div>
               </div>

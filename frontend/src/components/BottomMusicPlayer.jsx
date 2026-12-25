@@ -22,7 +22,12 @@ import {
   Mic2,
 } from "lucide-react";
 import { KonFlashIcon, KonPrecisionIcon } from "./KonIcons";
-import { getAudioStreamUrl } from "../api";
+import { getAudioStreamUrl, isCloudBackend } from "../api";
+import {
+  resolveItemDownloadUrl,
+  getItemFilename,
+  isMobileDevice,
+} from "../utils/deviceDownload";
 
 /**
  * Format seconds to MM:SS or HH:MM:SS
@@ -511,6 +516,8 @@ export default function BottomMusicPlayer({
         status: activeTask.status,
         percent: Math.min(100, Math.max(0, Math.round(activeTask.percentage || 0))),
         filePath: activeTask.file_path,
+        downloadUrl: resolveItemDownloadUrl(activeTask),
+        filename: getItemFilename(activeTask),
       };
     }
 
@@ -522,10 +529,13 @@ export default function BottomMusicPlayer({
         h.status === "completed"
     );
     if (historyItem || currentTrack.is_local) {
+      const source = historyItem || currentTrack;
       return {
         status: "completed",
         percent: 100,
-        filePath: historyItem?.file_path || currentTrack.file_path,
+        filePath: source?.file_path,
+        downloadUrl: resolveItemDownloadUrl(source),
+        filename: getItemFilename(source),
       };
     }
 
@@ -545,7 +555,7 @@ export default function BottomMusicPlayer({
 
   return (
     <div
-      className="fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-[#0F172A]/95 backdrop-blur-md border-t border-slate-200/80 dark:border-slate-800 shadow-[0_-8px_25px_rgba(0,0,0,0.12)] transition-all neu-player-dock"
+      className="fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-[#0F172A]/95 backdrop-blur-md border-t border-slate-200/80 dark:border-slate-800 shadow-[0_-8px_25px_rgba(0,0,0,0.12)] transition-all neu-player-dock pb-[env(safe-area-inset-bottom)]"
       role="region"
       aria-label="Persistent Audio Player"
     >
@@ -563,9 +573,9 @@ export default function BottomMusicPlayer({
         onEnded={handleEnded}
       />
 
-      {/* Scrubber Progress Bar on top edge of the player with Hover Time Tooltip */}
+      {/* Scrubber Progress Bar on top edge of the player with Hover Time Tooltip & taller mobile touch area */}
       <div
-        className="relative w-full h-1.5 hover:h-2.5 transition-all duration-200 bg-slate-200/80 dark:bg-slate-800 cursor-pointer group select-none"
+        className="relative w-full h-2.5 sm:h-1.5 hover:h-2.5 transition-all duration-200 bg-slate-200/80 dark:bg-slate-800 cursor-pointer group select-none"
         onMouseMove={handleSeekMouseMove}
         onMouseLeave={handleSeekMouseLeave}
       >
@@ -589,7 +599,7 @@ export default function BottomMusicPlayer({
           className="absolute inset-y-0 left-0 bg-[#0084FF] transition-all duration-75 group-hover:shadow-[0_0_10px_rgba(0,132,255,0.7)]"
           style={{ width: `${progressPercent}%` }}
         />
-        {/* Interactive Range Input overlay */}
+        {/* Interactive Range Input overlay (expanded vertical hit target for touch) */}
         <input
           type="range"
           min={0}
@@ -601,14 +611,14 @@ export default function BottomMusicPlayer({
           onMouseUp={handleSeekMouseUp}
           onTouchStart={handleSeekMouseDown}
           onTouchEnd={handleSeekMouseUp}
-          className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
+          className="absolute -top-2.5 -bottom-2.5 left-0 right-0 w-full opacity-0 cursor-pointer z-10"
           aria-label="Seek track position"
         />
       </div>
 
-      <div className="max-w-7xl mx-auto px-4 py-2.5 flex items-center justify-between gap-4">
+      <div className="max-w-7xl mx-auto px-3 sm:px-4 py-2 sm:py-2.5 flex flex-wrap md:flex-nowrap items-center justify-between gap-2 sm:gap-4">
         {/* LEFT SECTION: Track Artwork, Metadata, & Favorite Toggle */}
-        <div className="flex items-center gap-3 min-w-0 max-w-[280px] sm:max-w-[340px] md:max-w-[380px] shrink-0">
+        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1 md:flex-initial md:max-w-[340px] lg:max-w-[380px]">
           {/* Thumbnail */}
           <div className={`w-12 h-12 rounded-xl neu-recessed p-0.5 shrink-0 overflow-hidden flex items-center justify-center relative shadow-sm transition-all duration-300 ${
             isPlaying ? "neu-playing-halo ring-2 ring-[#0084FF]/60" : ""
@@ -706,9 +716,9 @@ export default function BottomMusicPlayer({
         </div>
 
         {/* CENTER SECTION: VLC Transport Controls & Scrubber Timestamps */}
-        <div className="flex flex-col items-center gap-1.5 flex-1 max-w-xl px-2">
+        <div className="order-3 md:order-2 flex flex-col items-center gap-1 sm:gap-1.5 w-full md:w-auto md:flex-1 md:max-w-xl px-1 md:px-2">
           {/* Controls Row */}
-          <div className="flex items-center gap-3 sm:gap-5">
+          <div className="flex items-center gap-2.5 sm:gap-5">
             {/* Shuffle */}
             <button
               type="button"
@@ -792,9 +802,9 @@ export default function BottomMusicPlayer({
           <div className="flex items-center justify-between w-full text-[11px] font-mono font-semibold text-[#64748B] dark:text-[#94A3B8] px-1">
             <span>{formatTime(currentTime)}</span>
             {displayError ? (
-              <span className="text-[#EF4444] text-[10px] font-sans font-semibold inline-flex items-center gap-1">
-                <AlertCircle className="w-3 h-3" />
-                <span>{displayError}</span>
+              <span className="text-[#EF4444] text-[10px] font-sans font-semibold inline-flex items-center gap-1 truncate max-w-[65%]">
+                <AlertCircle className="w-3 h-3 shrink-0" />
+                <span className="truncate">{displayError}</span>
               </span>
             ) : showSpinner ? (
               <span className="text-[#0084FF] text-[10px] font-sans font-semibold inline-flex items-center gap-1 animate-pulse">
@@ -806,8 +816,8 @@ export default function BottomMusicPlayer({
           </div>
         </div>
 
-        {/* RIGHT SECTION: Volume Slider, Queue Toggle, Direct Download & Dismiss */}
-        <div className="flex items-center gap-2.5 shrink-0">
+        {/* RIGHT SECTION: Volume Slider, Queue Toggle, Direct Save/Download & Dismiss */}
+        <div className="order-2 md:order-3 flex items-center gap-1.5 sm:gap-2.5 shrink-0">
           {/* Volume Control */}
           <div className="hidden md:flex items-center gap-2">
             <button
@@ -872,22 +882,39 @@ export default function BottomMusicPlayer({
             </button>
           )}
 
-          {/* Direct "Download Song" Action from Bottom Player */}
+          {/* Direct Save-to-device or Download Song Action from Bottom Player */}
           {downloadStatus.status === "completed" ? (
-            <button
-              type="button"
-              onClick={() =>
-                downloadStatus.filePath && onOpenFile && onOpenFile(downloadStatus.filePath)
-              }
-              className="neu-recessed px-3 py-1.5 flex items-center gap-1.5 text-xs font-bold text-[#10B981] rounded-xl border border-[#10B981]/30 hover:bg-[#10B981]/10 transition-all cursor-pointer"
-              title="Song downloaded! Click to open folder"
-            >
-              <CheckCircle2 className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Downloaded</span>
-              <FolderOpen className="w-3 h-3 ml-0.5 opacity-80" />
-            </button>
+            <div className="flex items-center gap-1.5">
+              {downloadStatus.downloadUrl ? (
+                <a
+                  href={downloadStatus.downloadUrl}
+                  download={downloadStatus.filename || true}
+                  rel="noopener"
+                  className="neu-accent px-2.5 sm:px-3 py-1.5 flex items-center gap-1.5 text-xs font-bold text-white rounded-xl transition-all cursor-pointer no-underline"
+                  title="Save song to device / phone"
+                >
+                  <Download className="w-3.5 h-3.5 text-white" />
+                  <span className="hidden sm:inline">Save</span>
+                </a>
+              ) : (
+                <span className="neu-recessed px-2.5 sm:px-3 py-1.5 flex items-center gap-1.5 text-xs font-bold text-[#10B981] rounded-xl border border-[#10B981]/30">
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Saved</span>
+                </span>
+              )}
+              {downloadStatus.filePath && onOpenFile && !isCloudBackend() && !isMobileDevice() && (
+                <button
+                  type="button"
+                  onClick={() => onOpenFile(downloadStatus.filePath)}
+                  className="neu-raised hidden lg:inline-flex p-1.5 text-[#10B981] hover:bg-[#10B981]/10 rounded-xl transition-all cursor-pointer"
+                  title="Open folder in Windows File Explorer"
+                >
+                  <FolderOpen className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
           ) : downloadStatus.status === "downloading" ? (
-            <div className="neu-recessed px-3 py-1.5 flex items-center gap-1.5 text-xs font-bold text-[#0084FF] rounded-xl border border-[#0084FF]/30 animate-pulse">
+            <div className="neu-recessed px-2.5 sm:px-3 py-1.5 flex items-center gap-1.5 text-xs font-bold text-[#0084FF] rounded-xl border border-[#0084FF]/30 animate-pulse">
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
               <span>{downloadStatus.percent}%</span>
             </div>
@@ -895,7 +922,7 @@ export default function BottomMusicPlayer({
             <button
               type="button"
               onClick={() => onDirectDownload && onDirectDownload(currentTrack, "audio")}
-              className="neu-raised px-3 py-1.5 flex items-center gap-1.5 text-xs font-semibold text-[#0084FF] hover:text-white hover:bg-[#0084FF] rounded-xl transition-all cursor-pointer shadow-sm active:scale-95"
+              className="neu-raised px-2.5 sm:px-3 py-1.5 flex items-center gap-1.5 text-xs font-semibold text-[#0084FF] hover:text-white hover:bg-[#0084FF] rounded-xl transition-all cursor-pointer shadow-sm active:scale-95"
               title="Download this song as MP3"
             >
               <Download className="w-3.5 h-3.5" />

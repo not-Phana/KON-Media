@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 import yt_dlp
 from backend.engine.ffmpeg_manager import validate_ffmpeg_path, inspect_media_streams
+from backend.engine.ytdlp_opts import apply_youtube_opts, format_ytdlp_error
 from backend.security.url_guard import detect_spotify_source, socket_guard_scope
 from backend.search.providers import extract_best_thumbnail
 try:
@@ -418,15 +419,8 @@ def extract_media_info(
         "quiet": True,
         "no_warnings": True,
         "no_color": True,
-        "extractor_args": {
-            "youtube": {
-                "player_client": ["visionos", "android"],
-            }
-        },
     }
-
-    if shutil.which("node"):
-        ydl_opts["js_runtimes"] = {"node": {}}
+    apply_youtube_opts(ydl_opts)
 
     if ffmpeg_status["available"]:
         ydl_opts["ffmpeg_location"] = ffmpeg_status["path"]
@@ -448,8 +442,17 @@ def extract_media_info(
             video_streams = []
             audio_streams = []
 
-            # Filter and categorize formats
-            for f in sorted(raw_formats, key=lambda x: (x.get("height") or 0, x.get("tbr") or 0), reverse=True):
+            # Filter and categorize formats; for equal height prefer combined HTTPS MP4 over HLS video-only
+            def _format_sort_key(x: Dict[str, Any]):
+                has_v = x.get("vcodec") not in (None, "none")
+                has_a = x.get("acodec") not in (None, "none")
+                proto = (x.get("protocol") or "").lower()
+                is_https = 1 if proto in ("https", "http") else 0
+                is_combined = 1 if (has_v and has_a) else 0
+                is_avc = 1 if str(x.get("vcodec") or "").lower().startswith(("avc1", "h264")) else 0
+                return (x.get("height") or 0, is_combined, is_https, is_avc, x.get("tbr") or 0)
+
+            for f in sorted(raw_formats, key=_format_sort_key, reverse=True):
                 format_id = str(f.get("format_id", ""))
                 height = f.get("height")
                 width = f.get("width")
@@ -601,11 +604,18 @@ def extract_media_info(
                 },
             ]
 
-            # Extract distinct native audio streams
-            native_audio_streams = [
-                f for f in raw_formats
-                if f.get("vcodec") in (None, "none") and f.get("acodec") not in (None, "none")
-            ]
+            # Extract distinct native audio streams, preferring non-DRC and higher bitrate
+            native_audio_streams = sorted(
+                [
+                    f for f in raw_formats
+                    if f.get("vcodec") in (None, "none") and f.get("acodec") not in (None, "none")
+                ],
+                key=lambda s: (
+                    0 if "drc" in str(s.get("format_id") or "").lower() or "drc" in str(s.get("format_note") or "").lower() else 1,
+                    s.get("abr") or s.get("tbr") or 0,
+                ),
+                reverse=True,
+            )
 
             # If the source has standalone or direct audio streams, offer direct audio download without FFmpeg
             ext = (info.get("ext") or "mp4").lower()
@@ -721,12 +731,9 @@ def extract_media_info(
             }
 
     except yt_dlp.utils.DownloadError as e:
-        clean_err = str(e).strip()
-        if "ERROR:" in clean_err:
-            clean_err = clean_err.split("ERROR:", 1)[1].strip()
-        raise MediaEngineError(f"Media extraction failed: {clean_err}")
+        raise MediaEngineError(format_ytdlp_error(e, prefix="Media extraction failed: "))
     except Exception as e:
-        raise MediaEngineError(f"Unexpected extraction error: {e}")
+        raise MediaEngineError(format_ytdlp_error(e, prefix="Unexpected extraction error: "))
 
 
 def find_spotify_match(
@@ -764,14 +771,8 @@ def find_spotify_match(
                 "quiet": True,
                 "no_warnings": True,
                 "no_color": True,
-                "extractor_args": {
-                    "youtube": {
-                        "player_client": ["visionos", "android"],
-                    }
-                },
             }
-            if shutil.which("node"):
-                ydl_opts["js_runtimes"] = {"node": {}}
+            apply_youtube_opts(ydl_opts)
             if ffmpeg_status["available"]:
                 ydl_opts["ffmpeg_location"] = ffmpeg_status["path"]
 
@@ -806,7 +807,7 @@ def find_spotify_match(
     except MediaEngineError:
         raise
     except Exception as e:
-        raise MediaEngineError(f"Failed to find audio match: {e}")
+        raise MediaEngineError(format_ytdlp_error(e, prefix="Failed to find audio match: "))
 
 
 def execute_download(
@@ -935,15 +936,8 @@ def execute_download(
         "quiet": True,
         "no_warnings": True,
         "no_color": True,
-        "extractor_args": {
-            "youtube": {
-                "player_client": ["visionos", "android"],
-            }
-        },
     }
-
-    if shutil.which("node"):
-        ydl_opts["js_runtimes"] = {"node": {}}
+    apply_youtube_opts(ydl_opts)
 
     ffmpeg_status = validate_ffmpeg_path(ffmpeg_location)
     has_ffmpeg = ffmpeg_status["available"]
@@ -958,7 +952,7 @@ def execute_download(
             if not has_ffmpeg:
                 raise MediaEngineError(
                     "FFmpeg is not available. Converting audio to MP3 requires FFmpeg. "
-                    "Please configure an FFmpeg location in Settings or install FFmpeg via 'winget install Gyan.FFmpeg'."
+                    "Please install FFmpeg (or imageio-ffmpeg) or configure an FFmpeg path in Settings."
                 )
             ydl_opts["format"] = "bestaudio/best"
             ydl_opts["postprocessors"] = [{
@@ -967,20 +961,42 @@ def execute_download(
                 "preferredquality": audio_bitrate.replace("k", ""),
             }]
     else:
-        # Multi-stream merging requested (e.g. format_id+bestaudio or format_id+audio_id)
-        if "+" in (format_selector or ""):
+        normalized_selector = (format_selector or "").strip()
+        is_auto_video = not normalized_selector or normalized_selector == "bestvideo+bestaudio/best"
+        target_container = (merge_output_format or "mp4").lower()
+
+        if is_auto_video:
+            if has_ffmpeg:
+                if target_container == "mp4":
+                    # Prefer H.264 + AAC so downloaded MP4s play natively on iOS, Android, and desktop
+                    ydl_opts["format"] = (
+                        "bestvideo[vcodec^=avc1]+bestaudio[acodec^=mp4a]/"
+                        "bestvideo[ext=mp4]+bestaudio[ext=m4a]/"
+                        "bestvideo+bestaudio/best[ext=mp4]/best"
+                    )
+                else:
+                    ydl_opts["format"] = "bestvideo+bestaudio/best"
+                ydl_opts["merge_output_format"] = target_container
+            else:
+                # Auto/1-click download without FFmpeg: fall back to a combined single-stream format
+                ydl_opts["format"] = "best[ext=mp4]/best"
+        elif "+" in normalized_selector:
+            # Explicit multi-stream merging requested (e.g. format_id+bestaudio or format_id+audio_id)
             if not has_ffmpeg:
                 raise MediaEngineError(
                     "The requested format requires merging separate video and audio streams with FFmpeg, but FFmpeg is not available. "
                     "Please configure an FFmpeg location in Settings or select a direct single-stream format."
                 )
-            ydl_opts["format"] = format_selector
-            target_container = (merge_output_format or "mp4").lower()
+            if target_container == "mp4" and normalized_selector.endswith("+bestaudio/best"):
+                video_part = normalized_selector.split("+", 1)[0].strip()
+                ydl_opts["format"] = f"{video_part}+bestaudio[ext=m4a]/{video_part}+bestaudio/best"
+            else:
+                ydl_opts["format"] = normalized_selector
             ydl_opts["merge_output_format"] = target_container
         else:
-            ydl_opts["format"] = format_selector or "bestvideo+bestaudio/best"
+            ydl_opts["format"] = normalized_selector
             if has_ffmpeg and merge_output_format:
-                ydl_opts["merge_output_format"] = merge_output_format.lower()
+                ydl_opts["merge_output_format"] = target_container
 
     if abort_event and abort_event.is_set():
         raise DownloadCancelledError("Download was cancelled by user.")
@@ -997,11 +1013,8 @@ def execute_download(
     except DownloadCancelledError:
         raise
     except yt_dlp.utils.DownloadError as e:
-        clean_err = str(e).strip()
-        if "ERROR:" in clean_err:
-            clean_err = clean_err.split("ERROR:", 1)[1].strip()
-        raise MediaEngineError(f"Download failed: {clean_err}")
+        raise MediaEngineError(format_ytdlp_error(e, prefix="Download failed: "))
     except Exception as e:
         if abort_event and abort_event.is_set():
             raise DownloadCancelledError("Download was cancelled.")
-        raise MediaEngineError(f"Download execution error: {e}")
+        raise MediaEngineError(format_ytdlp_error(e, prefix="Download execution error: "))

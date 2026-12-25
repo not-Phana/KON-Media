@@ -396,7 +396,7 @@ export default function UrlInputBar({
         {/* Dual Search Engine Selector: Rei vs Rei Flash */}
         <div className="flex flex-col sm:items-end gap-1">
           <div className="flex items-center gap-2">
-            <span className="text-[11px] font-bold text-[#64748B] dark:text-[#94A3B8] hidden xs:inline uppercase tracking-wider">
+            <span className="text-[11px] font-bold text-[#64748B] dark:text-[#94A3B8] hidden sm:inline uppercase tracking-wider">
               Search Engine
             </span>
             <div

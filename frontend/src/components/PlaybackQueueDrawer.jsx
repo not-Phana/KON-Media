@@ -11,6 +11,11 @@ import {
   FolderOpen,
   Clock,
 } from "lucide-react";
+import {
+  findCompletedDownload,
+  resolveItemDownloadUrl,
+  getItemFilename,
+} from "../utils/deviceDownload";
 
 function formatDuration(seconds) {
   if (!seconds || seconds <= 0) return "";
@@ -32,6 +37,7 @@ export default function PlaybackQueueDrawer({
   onDirectDownload,
   onOpenFile,
   history = [],
+  activeTasks = [],
 }) {
   if (!isOpen) return null;
 
@@ -130,16 +136,37 @@ export default function PlaybackQueueDrawer({
                   </div>
                 </div>
 
-                {onDirectDownload && (
-                  <button
-                    type="button"
-                    onClick={() => onDirectDownload(currentTrack, "audio")}
-                    className="neu-raised p-2 text-[#0084FF] hover:text-white hover:bg-[#0084FF] rounded-xl transition-all cursor-pointer shrink-0"
-                    title="Download current track"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                  </button>
-                )}
+                {(() => {
+                  const completedRecord = findCompletedDownload(currentTrack, history, activeTasks);
+                  const saveUrl = resolveItemDownloadUrl(completedRecord);
+                  const saveName = getItemFilename(completedRecord);
+                  if (saveUrl) {
+                    return (
+                      <a
+                        href={saveUrl}
+                        download={saveName || true}
+                        rel="noopener"
+                        className="neu-accent p-2 text-white rounded-xl transition-all cursor-pointer shrink-0 no-underline inline-flex items-center justify-center"
+                        title="Save current track to device / phone"
+                      >
+                        <Download className="w-3.5 h-3.5 text-white" />
+                      </a>
+                    );
+                  }
+                  if (onDirectDownload) {
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => onDirectDownload(currentTrack, "audio")}
+                        className="neu-raised p-2 text-[#0084FF] hover:text-white hover:bg-[#0084FF] rounded-xl transition-all cursor-pointer shrink-0"
+                        title="Download current track"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                      </button>
+                    );
+                  }
+                  return null;
+                })()}
               </div>
             </div>
           )}
@@ -166,11 +193,14 @@ export default function PlaybackQueueDrawer({
                   const isCurrent =
                     currentTrack &&
                     (currentTrack.id === track.id || currentTrack.url === track.url);
-                  const isDownloaded = history.some(
+                  const completedRecord = findCompletedDownload(track, history, activeTasks);
+                  const isDownloaded = Boolean(completedRecord) || history.some(
                     (h) =>
                       (h.url === track.url || (track.id && h.url?.includes(track.id))) &&
                       h.status === "completed"
                   );
+                  const saveUrl = resolveItemDownloadUrl(completedRecord);
+                  const saveName = getItemFilename(completedRecord);
 
                   return (
                     <div
@@ -241,15 +271,27 @@ export default function PlaybackQueueDrawer({
 
                       {/* Right: Actions */}
                       <div className="flex items-center gap-1 shrink-0">
-                        {onDirectDownload && (
-                          <button
-                            type="button"
-                            onClick={() => onDirectDownload(track, "audio")}
-                            className="p-1.5 text-[#64748B] hover:text-[#0084FF] rounded-lg transition-colors cursor-pointer"
-                            title="Download track"
+                        {saveUrl ? (
+                          <a
+                            href={saveUrl}
+                            download={saveName || true}
+                            rel="noopener"
+                            className="p-1.5 text-white bg-[#0084FF] hover:brightness-110 rounded-lg transition-colors cursor-pointer no-underline inline-flex items-center justify-center"
+                            title="Save track to device / phone"
                           >
-                            <Download className="w-3.5 h-3.5" />
-                          </button>
+                            <Download className="w-3.5 h-3.5 text-white" />
+                          </a>
+                        ) : (
+                          onDirectDownload && (
+                            <button
+                              type="button"
+                              onClick={() => onDirectDownload(track, "audio")}
+                              className="p-1.5 text-[#64748B] hover:text-[#0084FF] rounded-lg transition-colors cursor-pointer"
+                              title="Download track"
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                            </button>
+                          )
                         )}
                         {onRemoveTrack && (
                           <button

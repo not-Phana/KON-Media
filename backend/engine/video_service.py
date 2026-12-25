@@ -16,7 +16,8 @@ from starlette.responses import StreamingResponse
 from fastapi import HTTPException, Request
 
 from backend.config import DOWNLOADS_DIR
-from backend.security.url_guard import validate_media_url
+from backend.engine.ytdlp_opts import apply_youtube_opts, format_ytdlp_error
+from backend.security.url_guard import socket_guard_scope, validate_media_url
 
 log = logging.getLogger("kon_video_service")
 
@@ -255,13 +256,9 @@ async def resolve_video_stream(
             "format": "best[ext=mp4]/best[vcodec!=none][acodec!=none]/bestvideo[ext=mp4]+bestaudio/bestvideo+bestaudio/best",
             "extract_flat": False,
             "socket_timeout": 15,
-            "extractor_args": {
-                "youtube": {
-                    "player_client": ["visionos", "android"],
-                }
-            },
         }
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+        apply_youtube_opts(ydl_opts)
+        with socket_guard_scope(), yt_dlp.YoutubeDL(ydl_opts) as ydl:
             info = ydl.extract_info(validated_url, download=False)
             if not info:
                 return {"playable": False, "error": "Could not extract video stream info"}
@@ -387,15 +384,7 @@ async def resolve_video_stream(
             _set_cached_video(cache_key, result)
         return result
     except Exception as e:
-        raw_err = str(e)
-        if "This video is not available" in raw_err or "Video unavailable" in raw_err:
-            user_msg = "Video is restricted or unavailable in your region."
-        elif "Private video" in raw_err:
-            user_msg = "Video is set to private."
-        elif "Sign in to confirm" in raw_err:
-            user_msg = "Sign-in verification required by provider."
-        else:
-            user_msg = f"Video preview unavailable: {raw_err[:60]}"
+        user_msg = format_ytdlp_error(e, prefix="Video preview unavailable: ")
         log.warning(f"Video resolution notice for {clean_url}: {user_msg}")
         return {"playable": False, "error": user_msg}
 

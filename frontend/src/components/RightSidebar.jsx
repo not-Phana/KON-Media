@@ -21,6 +21,11 @@ import {
 } from "lucide-react";
 import { KonFlashIcon, KonPrecisionIcon } from "./KonIcons";
 import { saveLyricsOffset } from "../api";
+import {
+  findCompletedDownload,
+  resolveItemDownloadUrl,
+  getItemFilename,
+} from "../utils/deviceDownload";
 
 function formatDuration(seconds) {
   if (!seconds || seconds <= 0) return "";
@@ -49,6 +54,7 @@ export default function RightSidebar({
   queueIndex = -1,
   onToggleQueue,
   activeTasks = [],
+  history = [],
   onCancelTask,
   onOpenFile,
   lyricsData,
@@ -359,18 +365,40 @@ export default function RightSidebar({
                 </button>
               </div>
 
-              {/* Direct Download Action */}
-              {onDirectDownload && (
-                <button
-                  type="button"
-                  onClick={() => onDirectDownload(currentTrack, "audio")}
-                  className="neu-raised px-3 py-1.5 rounded-xl text-xs font-bold text-[#0084FF] hover:text-white hover:bg-[#0084FF] cursor-pointer neu-btn-tactile flex items-center gap-1.5"
-                  title="Download song as MP3"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>Download</span>
-                </button>
-              )}
+              {/* Direct Save-to-device (if already downloaded) or queue download */}
+              {(() => {
+                const completedRecord = findCompletedDownload(currentTrack, history, activeTasks);
+                const saveUrl = resolveItemDownloadUrl(completedRecord);
+                const saveName = getItemFilename(completedRecord);
+                if (saveUrl) {
+                  return (
+                    <a
+                      href={saveUrl}
+                      download={saveName || true}
+                      rel="noopener"
+                      className="neu-accent px-3 py-1.5 rounded-xl text-xs font-bold text-white cursor-pointer neu-btn-tactile flex items-center gap-1.5 no-underline"
+                      title="Save song to device"
+                    >
+                      <Download className="w-3.5 h-3.5 text-white" />
+                      <span>Save</span>
+                    </a>
+                  );
+                }
+                if (onDirectDownload) {
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => onDirectDownload(currentTrack, "audio")}
+                      className="neu-raised px-3 py-1.5 rounded-xl text-xs font-bold text-[#0084FF] hover:text-white hover:bg-[#0084FF] cursor-pointer neu-btn-tactile flex items-center gap-1.5"
+                      title="Download song as MP3"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Download</span>
+                    </button>
+                  );
+                }
+                return null;
+              })()}
             </div>
           </div>
         ) : (

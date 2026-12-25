@@ -5,6 +5,7 @@ and byte-range HTTP proxying for in-browser music preview.
 """
 
 import asyncio
+from functools import partial
 import logging
 import time
 from pathlib import Path
@@ -14,7 +15,8 @@ import httpx
 import yt_dlp
 
 from backend.config import DOWNLOADS_DIR
-from backend.security.url_guard import detect_spotify_source, validate_media_url
+from backend.engine.ytdlp_opts import apply_youtube_opts, format_ytdlp_error
+from backend.security.url_guard import detect_spotify_source, socket_guard_scope, validate_media_url
 
 log = logging.getLogger("kon_audio_service")
 
@@ -159,7 +161,15 @@ async def resolve_audio_stream(
         from backend.engine.media_engine import find_spotify_match
 
         loop = asyncio.get_running_loop()
-        match_res = await loop.run_in_executor(None, find_spotify_match, clean_url, title)
+        match_res = await loop.run_in_executor(
+            None,
+            partial(
+                find_spotify_match,
+                query=title or clean_url,
+                original_url=clean_url,
+                original_title=title,
+            ),
+        )
         if match_res.get("found") and match_res.get("matched_url"):
             matched_url = match_res["matched_url"]
             # Recursively resolve the matched YouTube audio stream
@@ -199,13 +209,9 @@ async def resolve_audio_stream(
             "format": "bestaudio[ext=m4a]/bestaudio/best",
             "extract_flat": False,
             "socket_timeout": 15,
-            "extractor_args": {
-                "youtube": {
-                    "player_client": ["visionos", "android"],
-                }
-            },
         }
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+        apply_youtube_opts(ydl_opts)
+        with socket_guard_scope(), yt_dlp.YoutubeDL(ydl_opts) as ydl:
             info = ydl.extract_info(validated_url, download=False)
             if not info:
                 return {"playable": False, "error": "Could not extract stream info"}
@@ -251,14 +257,6 @@ async def resolve_audio_stream(
             _set_cached_audio(cache_key, result)
         return result
     except Exception as e:
-        raw_err = str(e)
-        if "This video is not available" in raw_err or "Video unavailable" in raw_err:
-            user_msg = "Video is restricted or unavailable in your region."
-        elif "Private video" in raw_err:
-            user_msg = "Video is set to private."
-        elif "Sign in to confirm" in raw_err:
-            user_msg = "Sign-in verification required by provider."
-        else:
-            user_msg = f"Preview unavailable: {raw_err[:60]}"
+        user_msg = format_ytdlp_error(e, prefix="Preview unavailable: ")
         log.warning(f"Audio resolution notice for {clean_url}: {user_msg}")
         return {"playable": False, "error": user_msg}

@@ -10,7 +10,12 @@ import {
   Pause,
   Shuffle,
 } from "lucide-react";
-import { getDownloadUrl } from "../api";
+import { isCloudBackend } from "../api";
+import {
+  resolveItemDownloadUrl,
+  getItemFilename,
+  isMobileDevice,
+} from "../utils/deviceDownload";
 
 export default function HistoryWorkspace({
   history = [],
@@ -302,7 +307,7 @@ export default function HistoryWorkspace({
                 </div>
 
                 {/* Right: Actions */}
-                <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                <div className="flex flex-wrap items-center justify-end gap-2 shrink-0 self-stretch sm:self-center">
                   {/* Play / Pause button for audio or any sound media */}
                   {canPlayAudio && onPlayTrack && (
                     <button
@@ -360,21 +365,30 @@ export default function HistoryWorkspace({
                     </button>
                   )}
 
-                  {/* Save to browser */}
-                  {item.filename && (
-                    <a
-                      href={getDownloadUrl(item.filename)}
-                      download={item.filename}
-                      className="neu-accent flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold cursor-pointer no-underline rounded-xl"
-                      title="Save to browser downloads"
-                    >
-                      <Download className="w-3.5 h-3.5 text-white" />
-                      <span>Save</span>
-                    </a>
-                  )}
+                  {/* Save to device */}
+                  {(() => {
+                    const dlUrl = resolveItemDownloadUrl(item);
+                    const dlName = getItemFilename(item);
+                    if (!dlUrl) return null;
+                    return (
+                      <a
+                        href={dlUrl}
+                        download={dlName || true}
+                        rel="noopener"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                        }}
+                        className="neu-accent flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold cursor-pointer no-underline rounded-xl text-white"
+                        title="Save to device / phone"
+                      >
+                        <Download className="w-3.5 h-3.5 text-white" />
+                        <span>Save</span>
+                      </a>
+                    );
+                  })()}
 
-                  {/* Open in File Explorer */}
-                  {item.file_path && onOpenFile && (
+                  {/* Open in File Explorer (Desktop local only) */}
+                  {item.file_path && onOpenFile && !isCloudBackend() && !isMobileDevice() && (
                     <button
                       type="button"
                       onClick={(e) => {
@@ -382,7 +396,7 @@ export default function HistoryWorkspace({
                         handleOpenFolder(item.file_path, item.id);
                       }}
                       disabled={openingItemId === item.id}
-                      className="neu-raised flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#334155] hover:text-[#0084FF] cursor-pointer disabled:opacity-50 rounded-xl"
+                      className="neu-raised hidden lg:inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#334155] hover:text-[#0084FF] cursor-pointer disabled:opacity-50 rounded-xl"
                       title="Show in Windows File Explorer"
                     >
                       <FolderOpen className="w-3.5 h-3.5 text-[#0084FF]" />

@@ -17,6 +17,8 @@ import {
 } from "lucide-react";
 import KonLogo from "./KonLogo";
 import { KonFlashIcon, KonPrecisionIcon } from "./KonIcons";
+import { isCloudBackend } from "../api";
+import { isMobileDevice } from "../utils/deviceDownload";
 
 export default function LeftSidebar({
   activeView = "search",
@@ -279,15 +281,17 @@ export default function LeftSidebar({
           )}
         </div>
 
-        <button
-          type="button"
-          onClick={() => onOpenFile && onOpenFile()}
-          className="w-full neu-raised px-4 py-2.5 rounded-lg text-xs font-bold cursor-pointer neu-btn-tactile flex items-center justify-center gap-2 text-[#334155] dark:text-[#CBD5E1] hover:text-[#0084FF] transition-colors"
-          title="Open Downloads Folder in Windows Explorer"
-        >
-          <FolderOpen className="w-3.5 h-3.5 text-[#0084FF]" />
-          <span>Open Folder</span>
-        </button>
+        {!isCloudBackend() && !isMobileDevice() && (
+          <button
+            type="button"
+            onClick={() => onOpenFile && onOpenFile()}
+            className="w-full neu-raised px-4 py-2.5 rounded-lg text-xs font-bold cursor-pointer neu-btn-tactile hidden lg:flex items-center justify-center gap-2 text-[#334155] dark:text-[#CBD5E1] hover:text-[#0084FF] transition-colors"
+            title="Open Downloads Folder in Windows Explorer"
+          >
+            <FolderOpen className="w-3.5 h-3.5 text-[#0084FF]" />
+            <span>Open Folder</span>
+          </button>
+        )}
       </div>
     </aside>
   );

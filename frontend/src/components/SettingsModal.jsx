@@ -22,7 +22,8 @@ import {
   Trash2,
   Link2,
 } from "lucide-react";
-import { validateFFmpeg, getCustomBackendUrl, setCustomBackendUrl } from "../api";
+import { validateFFmpeg, getCustomBackendUrl, setCustomBackendUrl, isCloudBackend } from "../api";
+import { isMobileDevice } from "../utils/deviceDownload";
 
 const WALLPAPER_PRESETS = [
   {
@@ -63,6 +64,8 @@ export default function SettingsModal({
   onToggleGlassMode,
   customWallpaper,
   onSelectWallpaper,
+  autoSaveToDevice = true,
+  onToggleAutoSaveToDevice,
 }) {
   const [activeTab, setActiveTab] = useState("general"); // "general" | "storage" | "advanced"
   const [downloadsDir, setDownloadsDir] = useState("");
@@ -537,15 +540,51 @@ export default function SettingsModal({
                       className="w-full bg-transparent border-none outline-none text-xs text-[#1E293B] dark:text-[#F8FAFC] font-mono truncate"
                       required
                     />
+                    {!isCloudBackend() && !isMobileDevice() && (
+                      <button
+                        type="button"
+                        onClick={handleOpenFolder}
+                        disabled={isOpeningFolder}
+                        className="neu-raised px-2.5 py-1 text-xs font-bold text-[#0084FF] hover:text-[#0074E0] hidden lg:flex items-center gap-1 shrink-0 cursor-pointer disabled:opacity-50 rounded-lg neu-btn-tactile"
+                        title="Open in Windows File Explorer"
+                      >
+                        <FolderOpen className="w-3.5 h-3.5" />
+                        <span>{isOpeningFolder ? "Opening..." : "Open"}</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Auto-save to Device Toggle */}
+                <div className="p-3.5 rounded-xl neu-raised border border-slate-200/60 dark:border-slate-800">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <span className="text-xs font-bold text-[#1E293B] dark:text-[#F8FAFC] block">
+                        Auto-save completed downloads to device
+                      </span>
+                      <span className="text-[10px] text-[#64748B] dark:text-[#94A3B8]">
+                        Automatically save MP3/MP4 files to your phone or computer when finished
+                      </span>
+                    </div>
+
                     <button
                       type="button"
-                      onClick={handleOpenFolder}
-                      disabled={isOpeningFolder}
-                      className="neu-raised px-2.5 py-1 text-xs font-bold text-[#0084FF] hover:text-[#0074E0] flex items-center gap-1 shrink-0 cursor-pointer disabled:opacity-50 rounded-lg neu-btn-tactile"
-                      title="Open in Windows File Explorer"
+                      onClick={() => onToggleAutoSaveToDevice && onToggleAutoSaveToDevice(!autoSaveToDevice)}
+                      className={`relative w-11 h-6 rounded-full transition-colors duration-250 cursor-pointer focus:outline-none p-0.5 shrink-0 ${
+                        autoSaveToDevice
+                          ? "bg-[#0084FF] shadow-[0_0_10px_rgba(0,132,255,0.4)]"
+                          : "neu-recessed bg-slate-300 dark:bg-slate-800"
+                      }`}
+                      role="switch"
+                      aria-checked={autoSaveToDevice}
+                      aria-label="Auto-save completed downloads to device"
+                      title={autoSaveToDevice ? "Turn auto-save OFF" : "Turn auto-save ON"}
                     >
-                      <FolderOpen className="w-3.5 h-3.5" />
-                      <span>{isOpeningFolder ? "Opening..." : "Open"}</span>
+                      <div
+                        className={`w-5 h-5 rounded-full bg-white shadow-sm transform transition-transform duration-200 ${
+                          autoSaveToDevice ? "translate-x-5" : "translate-x-0"
+                        }`}
+                      />
                     </button>
                   </div>
                 </div>

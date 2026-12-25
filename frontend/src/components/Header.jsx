@@ -1,6 +1,8 @@
 import React from "react";
 import { HardDrive, Settings, FolderOpen, Cpu, Moon, Sun, Brain } from "lucide-react";
 import KonLogo from "./KonLogo";
+import { isCloudBackend } from "../api";
+import { isMobileDevice } from "../utils/deviceDownload";
 
 export default function Header({
   health,
@@ -87,15 +89,17 @@ export default function Header({
           </div>
         )}
 
-        {/* Open Downloads Folder */}
-        <button
-          onClick={() => onOpenFile && onOpenFile()}
-          className="neu-raised flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-[#334155] cursor-pointer hover:text-[#0084FF] transition-colors"
-          title="Open Downloads Folder in File Explorer"
-        >
-          <FolderOpen className="w-3.5 h-3.5 text-[#0084FF]" />
-          <span>Folder</span>
-        </button>
+        {/* Open Downloads Folder (Desktop local only) */}
+        {!isCloudBackend() && !isMobileDevice() && (
+          <button
+            onClick={() => onOpenFile && onOpenFile()}
+            className="neu-raised hidden lg:inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-[#334155] cursor-pointer hover:text-[#0084FF] transition-colors"
+            title="Open Downloads Folder in File Explorer"
+          >
+            <FolderOpen className="w-3.5 h-3.5 text-[#0084FF]" />
+            <span>Folder</span>
+          </button>
+        )}
 
         {/* Settings Button */}
         <button

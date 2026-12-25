@@ -39,6 +39,7 @@ except ImportError:
 from backend.search.models import CandidateResult
 from backend.security.url_guard import socket_guard_scope
 from backend.engine.ffmpeg_manager import validate_ffmpeg_path
+from backend.engine.ytdlp_opts import apply_youtube_opts
 
 log = logging.getLogger("kon_search_providers")
 
@@ -321,14 +322,8 @@ class YouTubeSearchProvider(SearchProvider):
             "no_warnings": True,
             "no_color": True,
             "socket_timeout": 6,
-            "extractor_args": {
-                "youtube": {
-                    "player_client": ["visionos", "android"],
-                }
-            },
         }
-        if shutil.which("node"):
-            ydl_opts["js_runtimes"] = {"node": {}}
+        apply_youtube_opts(ydl_opts)
         if ffmpeg_status["available"]:
             ydl_opts["ffmpeg_location"] = ffmpeg_status["path"]
 

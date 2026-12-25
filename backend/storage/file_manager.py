@@ -4,10 +4,13 @@ Handles Windows filename sanitization, collision/overwrite protection,
 temporary file cleanup, and safe Windows Explorer integration.
 """
 
+import mimetypes
 import os
 import re
 import subprocess
+import unicodedata
 from pathlib import Path
+from urllib.parse import quote
 from backend.config import DOWNLOADS_DIR
 
 # Windows reserved device names
@@ -18,6 +21,58 @@ _RESERVED_NAMES = {
 }
 
 _ILLEGAL_CHARS_PATTERN = re.compile(r'[\x00-\x1f\\/:*?"<>|]')
+
+_MEDIA_MIME_TYPES = {
+    ".mp3": "audio/mpeg",
+    ".m4a": "audio/mp4",
+    ".aac": "audio/aac",
+    ".opus": "audio/opus",
+    ".ogg": "audio/ogg",
+    ".oga": "audio/ogg",
+    ".wav": "audio/wav",
+    ".flac": "audio/flac",
+    ".mp4": "video/mp4",
+    ".m4v": "video/mp4",
+    ".mov": "video/quicktime",
+    ".webm": "video/webm",
+    ".mkv": "video/x-matroska",
+    ".avi": "video/x-msvideo",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".webp": "image/webp",
+}
+
+
+def guess_media_mime_type(path: Path) -> str:
+    """Return an accurate MIME type for media files with OS-independent defaults."""
+    ext = Path(path).suffix.lower()
+    if ext in _MEDIA_MIME_TYPES:
+        return _MEDIA_MIME_TYPES[ext]
+    guessed, _ = mimetypes.guess_type(str(path))
+    return guessed or "application/octet-stream"
+
+
+def build_content_disposition(filename: str, disposition: str = "attachment") -> str:
+    """Build an RFC 6266 Content-Disposition header with ASCII fallback and UTF-8 filename*."""
+    clean_name = re.sub(r"[\r\n\x00]+", "", filename or "media_download").strip() or "media_download"
+    p = Path(clean_name)
+    raw_stem = p.stem
+    raw_ext = p.suffix
+
+    # Create safe ASCII fallback preserving extension
+    ascii_stem = unicodedata.normalize("NFKD", raw_stem).encode("ascii", "ignore").decode("ascii")
+    ascii_stem = re.sub(r'["\\;\r\n\x00]+', "_", ascii_stem)
+    ascii_stem = re.sub(r"\s+", " ", ascii_stem).strip(" ._")
+    if not ascii_stem:
+        ascii_stem = "media_download"
+
+    ascii_ext = unicodedata.normalize("NFKD", raw_ext).encode("ascii", "ignore").decode("ascii")
+    ascii_ext = re.sub(r'["\\;\r\n\x00\s]+', "", ascii_ext)
+
+    ascii_fallback = f"{ascii_stem}{ascii_ext}"
+    utf8_encoded = quote(clean_name, safe="")
+    return f'{disposition}; filename="{ascii_fallback}"; filename*=UTF-8\'\'{utf8_encoded}'
 
 
 def sanitize_filename(title: str, ext: str = "") -> str:
