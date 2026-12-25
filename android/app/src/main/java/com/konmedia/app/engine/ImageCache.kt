@@ -15,7 +15,7 @@ import java.net.URL
 import java.util.WeakHashMap
 
 object ImageCache {
-    private const val MAX_CACHE_BYTES = 24 * 1024 * 1024
+    private const val MAX_CACHE_BYTES = 32 * 1024 * 1024
     private const val MAX_IMAGE_BYTES = 8 * 1024 * 1024
     private const val TARGET_MAX_DIMENSION = 640
 
@@ -63,7 +63,7 @@ object ImageCache {
                 if (expected == cleanUrl && bitmap != null && !bitmap.isRecycled) {
                     imageView.alpha = 0f
                     imageView.setImageBitmap(bitmap)
-                    imageView.animate().alpha(1f).setDuration(180L).start()
+                    imageView.animate().alpha(1f).setDuration(120L).start()
                 }
             }
         }
@@ -73,10 +73,10 @@ object ImageCache {
         var connection: HttpURLConnection? = null
         return try {
             val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 8_000
-                readTimeout = 10_000
+                connectTimeout = 5_000
+                readTimeout = 7_000
                 instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "KON-Media-Android/1.0")
+                setRequestProperty("User-Agent", "KON-Media-Android/1.5")
             }
             connection = conn
             if (conn.responseCode !in 200..299) return null

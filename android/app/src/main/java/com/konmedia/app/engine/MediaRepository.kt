@@ -540,14 +540,7 @@ object MediaRepository {
     }
 
     suspend fun updateEngine(context: Context): String = withContext(Dispatchers.IO) {
-        ensureReady(context)
-        val status = YoutubeDL.getInstance().updateYoutubeDL(context, YoutubeDL.UpdateChannel.STABLE)
-        KonMediaApp.markEngineUpdated(context)
-        when (status) {
-            YoutubeDL.UpdateStatus.DONE -> "Updated"
-            YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE -> "Up to date"
-            else -> "Up to date"
-        }
+        KonMediaApp.updateEngineReliable(context, force = true)
     }
 
     fun isOnWifi(context: Context): Boolean {
@@ -649,7 +642,8 @@ object MediaRepository {
         ensureReady(context)
         if (isCancelled(job.id)) return null
 
-        val useIpv4 = hasActiveIpv4(context)
+        // Force IPv4 only on Wi-Fi (many cellular carriers use IPv6/NAT64 where IPv4 breaks!)
+        val useIpv4 = isOnWifi(context) && hasActiveIpv4(context)
         var lastError: Throwable? = null
 
         for (attempt in 0..1) {
@@ -670,7 +664,7 @@ object MediaRepository {
             }
 
             try {
-                return runYoutubeDlOnce(job, tmpDir, useIpv4, useFallbackFormat = attempt == 1, onProgress)
+                return runYoutubeDlOnce(job, tmpDir, useIpv4 && attempt == 0, useFallbackFormat = attempt == 1, onProgress)
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
@@ -685,7 +679,9 @@ object MediaRepository {
                         "no video formats" in lower ||
                         "requested format" in lower ||
                         "unable to extract" in lower ||
-                        "downloaded file is empty" in lower
+                        "downloaded file is empty" in lower ||
+                        "timed out" in lower ||
+                        "network is unreachable" in lower
                     )
                 if (!retryable) throw t
             }
@@ -714,18 +710,17 @@ object MediaRepository {
             addOption("--no-warnings")
             addOption("--no-mtime")
             addOption("--no-check-formats")
-            // Ensure real-time line-by-line progress callbacks (never stuck at 0%)
+            // Real-time line-by-line progress callbacks
             addOption("--newline")
             addOption("--progress")
-            // Fast & resilient mobile settings (no huge 1M buffer stall, fail fast on bad sockets)
-            addOption("--concurrent-fragments", "4")
-            addOption("--socket-timeout", "12")
+            // Fast & resilient on both Wi-Fi and mobile data
+            addOption("--concurrent-fragments", "6")
+            addOption("--socket-timeout", "10")
             addOption("--retries", "2")
             addOption("--fragment-retries", "2")
-            addOption("--extractor-retries", "2")
+            addOption("--extractor-retries", "1")
             addOption("--remote-components", "ejs:github")
             if (useIpv4) {
-                // Avoid broken IPv6 routes on Wi-Fi that hang at 0%
                 addOption("--force-ipv4")
             }
             if (job.format.isAudio) {

@@ -8,10 +8,15 @@ import com.yausername.youtubedl_android.YoutubeDL
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.io.File
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
 
 class KonMediaApp : Application() {
 
@@ -20,6 +25,8 @@ class KonMediaApp : Application() {
         instance = this
         appScope.launch {
             if (ensureEngineReady(this@KonMediaApp)) {
+                // Brief delay so initial UI/search gets full CPU & network immediately
+                delay(2_000L)
                 updateEngineIfStale(this@KonMediaApp, force = false)
             }
         }
@@ -30,6 +37,9 @@ class KonMediaApp : Application() {
         private const val PREFS_NAME = "kon_engine"
         private const val KEY_LAST_UPDATE_MS = "last_ytdlp_update_ms"
         private const val UPDATE_INTERVAL_MS = 24L * 60L * 60L * 1000L
+        private const val DIRECT_YTDLP_URL = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp"
+        private const val MIN_YTDLP_BYTES = 1_000_000L
+        private val TAG_VERSION_REGEX = Regex("""/releases/download/([^/]+)/""")
 
         lateinit var instance: KonMediaApp
             private set
@@ -83,32 +93,174 @@ class KonMediaApp : Application() {
             }
         }
 
-        /** Auto-update the bundled yt-dlp (2025.11.12 in AAR) in the background at most once per 24h. */
-        fun updateEngineIfStale(ctx: Context, force: Boolean = false): YoutubeDL.UpdateStatus? {
+        fun getEngineVersion(ctx: Context): String? {
+            return runCatching {
+                val appCtx = ctx.applicationContext
+                if (!ytdlInitialized) {
+                    val prefs = appCtx.getSharedPreferences("youtubedl-android", Context.MODE_PRIVATE)
+                    return@runCatching prefs.getString("dlpVersionName", null)
+                        ?: prefs.getString("dlpVersion", null)
+                }
+                YoutubeDL.getInstance().version(appCtx)
+                    ?: YoutubeDL.getInstance().versionName(appCtx)
+            }.getOrNull()?.takeIf { it.isNotBlank() }
+        }
+
+        /** Auto-update yt-dlp at most once per 24h on Wi-Fi or mobile data. */
+        fun updateEngineIfStale(ctx: Context, force: Boolean = false): String? {
             val appCtx = ctx.applicationContext
             if (!ensureEngineReady(appCtx)) return null
             val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val lastMs = prefs.getLong(KEY_LAST_UPDATE_MS, 0L)
-            val now = System.currentTimeMillis()
-            if (!force && lastMs > 0L && now - lastMs < UPDATE_INTERVAL_MS) {
+            if (!force && lastMs > 0L && System.currentTimeMillis() - lastMs < UPDATE_INTERVAL_MS) {
                 return null
             }
-            synchronized(updateLock) {
-                val recheck = prefs.getLong(KEY_LAST_UPDATE_MS, 0L)
-                if (!force && recheck > 0L && System.currentTimeMillis() - recheck < UPDATE_INTERVAL_MS) {
-                    return null
-                }
-                return try {
-                    val status = YoutubeDL.getInstance()
-                        .updateYoutubeDL(appCtx, YoutubeDL.UpdateChannel.STABLE)
-                    prefs.edit().putLong(KEY_LAST_UPDATE_MS, System.currentTimeMillis()).apply()
-                    Log.i(TAG, "yt-dlp auto-update status: $status")
-                    status
-                } catch (e: Throwable) {
-                    Log.w(TAG, "yt-dlp auto-update failed: ${e.message}")
-                    null
-                }
+            return runCatching { updateEngineReliable(appCtx, force) }.getOrNull()
+        }
+
+        /**
+         * Update yt-dlp reliably on both Wi-Fi and mobile data:
+         * 1) Try standard YoutubeDLUpdater API call.
+         * 2) If GitHub API rate-limits (HTTP 403 on carrier NAT / CGNAT), download the
+         *    latest release asset directly via releases/latest/download/yt-dlp (no API quota).
+         */
+        fun updateEngineReliable(ctx: Context, force: Boolean = true): String {
+            val appCtx = ctx.applicationContext
+            if (!ensureEngineReady(appCtx)) {
+                throw IllegalStateException("Engine not ready")
             }
+            synchronized(updateLock) {
+                val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                val beforeVer = getEngineVersion(appCtx)
+
+                // Attempt 1: Built-in updater
+                val builtInResult = runCatching {
+                    YoutubeDL.getInstance().updateYoutubeDL(appCtx, YoutubeDL.UpdateChannel.STABLE)
+                }.getOrNull()
+
+                if (builtInResult == YoutubeDL.UpdateStatus.DONE) {
+                    prefs.edit().putLong(KEY_LAST_UPDATE_MS, System.currentTimeMillis()).apply()
+                    val afterVer = getEngineVersion(appCtx)
+                    return if (!afterVer.isNullOrBlank()) "Updated · $afterVer" else "Updated"
+                }
+                if (builtInResult == YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE && !force) {
+                    prefs.edit().putLong(KEY_LAST_UPDATE_MS, System.currentTimeMillis()).apply()
+                    return if (!beforeVer.isNullOrBlank()) "Up to date · $beforeVer" else "Up to date"
+                }
+
+                // Attempt 2: Direct release download (bypasses api.github.com 403 rate limits on cellular/Wi-Fi NAT)
+                val directResult = downloadLatestYtdlpDirect(appCtx, beforeVer, force)
+                prefs.edit().putLong(KEY_LAST_UPDATE_MS, System.currentTimeMillis()).apply()
+                return directResult
+            }
+        }
+
+        private fun downloadLatestYtdlpDirect(ctx: Context, currentVersion: String?, force: Boolean): String {
+            var currentUrl = DIRECT_YTDLP_URL
+            var resolvedTag: String? = null
+            var redirects = 0
+            var conn: HttpURLConnection? = null
+            val tmpFile = File(ctx.cacheDir, "ytdlp_update_${System.currentTimeMillis()}.tmp")
+
+            try {
+                while (true) {
+                    val nextConn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 10_000
+                        readTimeout = 30_000
+                        instanceFollowRedirects = false
+                        setRequestProperty("User-Agent", "KON-Media-Android/1.5")
+                    }
+                    conn = nextConn
+                    val code = nextConn.responseCode
+                    if (code in 300..399 && redirects < 6) {
+                        val loc = nextConn.getHeaderField("Location")
+                        nextConn.disconnect()
+                        if (loc.isNullOrBlank()) throw IllegalStateException("Update redirect failed")
+                        val nextUrl = URL(URL(currentUrl), loc).toString()
+                        if (resolvedTag == null) {
+                            resolvedTag = TAG_VERSION_REGEX.find(nextUrl)?.groupValues?.getOrNull(1)
+                        }
+                        currentUrl = nextUrl
+                        redirects++
+                        continue
+                    }
+                    if (code !in 200..299) {
+                        throw IllegalStateException("Update HTTP $code")
+                    }
+                    break
+                }
+
+                if (!force && !resolvedTag.isNullOrBlank() && resolvedTag == currentVersion) {
+                    return "Up to date · $resolvedTag"
+                }
+
+                conn!!.inputStream.use { input ->
+                    FileOutputStream(tmpFile).use { output ->
+                        input.copyTo(output, bufferSize = 128 * 1024)
+                    }
+                }
+
+                if (tmpFile.length() < MIN_YTDLP_BYTES) {
+                    throw IllegalStateException("Update file incomplete")
+                }
+
+                // Verify zipapp magic bytes (PK\x03\x04) or shebang (#!)
+                val magic = ByteArray(4)
+                tmpFile.inputStream().use { it.read(magic) }
+                val isZip = magic[0] == 'P'.code.toByte() && magic[1] == 'K'.code.toByte()
+                val isShebang = magic[0] == '#'.code.toByte() && magic[1] == '!'.code.toByte()
+                if (!isZip && !isShebang) {
+                    throw IllegalStateException("Invalid update file")
+                }
+
+                val targetFile = locateYtdlpBinary(ctx)
+                targetFile.parentFile?.mkdirs()
+                val backup = File(targetFile.parentFile, "${targetFile.name}.bak")
+                if (targetFile.exists()) {
+                    targetFile.copyTo(backup, overwrite = true)
+                }
+                try {
+                    tmpFile.copyTo(targetFile, overwrite = true)
+                    targetFile.setReadable(true, false)
+                    targetFile.setExecutable(true, false)
+                    backup.delete()
+                } catch (e: Throwable) {
+                    if (backup.exists()) {
+                        backup.copyTo(targetFile, overwrite = true)
+                        backup.delete()
+                    }
+                    throw e
+                }
+
+                if (!resolvedTag.isNullOrBlank()) {
+                    ctx.getSharedPreferences("youtubedl-android", Context.MODE_PRIVATE)
+                        .edit()
+                        .putString("dlpVersion", resolvedTag)
+                        .putString("dlpVersionName", resolvedTag)
+                        .apply()
+                }
+
+                return when {
+                    !resolvedTag.isNullOrBlank() && resolvedTag == currentVersion -> "Up to date · $resolvedTag"
+                    !resolvedTag.isNullOrBlank() -> "Updated · $resolvedTag"
+                    else -> "Updated"
+                }
+            } finally {
+                runCatching { conn?.disconnect() }
+                runCatching { tmpFile.delete() }
+            }
+        }
+
+        private fun locateYtdlpBinary(ctx: Context): File {
+            val baseNoBackup = File(ctx.noBackupFilesDir, "youtubedl-android/yt-dlp/yt-dlp")
+            if (baseNoBackup.exists() || baseNoBackup.parentFile?.exists() == true) {
+                return baseNoBackup
+            }
+            val baseFiles = File(ctx.filesDir, "youtubedl-android/yt-dlp/yt-dlp")
+            if (baseFiles.exists() || baseFiles.parentFile?.exists() == true) {
+                return baseFiles
+            }
+            return baseNoBackup
         }
 
         fun markEngineUpdated(ctx: Context) {

@@ -98,6 +98,7 @@ class MainActivity : AppCompatActivity() {
         setupDownloadsTab()
         setupLibraryTab()
         observeState()
+        loadLibrary()
 
         if (savedInstanceState == null) {
             handleIncomingIntent(intent)
@@ -638,6 +639,9 @@ class MainActivity : AppCompatActivity() {
         sheetBinding.switchWifiOnly.setOnCheckedChangeListener { _, checked ->
             prefs.wifiOnly = checked
         }
+
+        val installedVer = KonMediaApp.getEngineVersion(this)
+        sheetBinding.tvUpdateStatus.text = if (!installedVer.isNullOrBlank()) "Engine · $installedVer" else "Engine"
 
         sheetBinding.btnUpdateEngine.setOnClickListener {
             sheetBinding.btnUpdateEngine.isEnabled = false
