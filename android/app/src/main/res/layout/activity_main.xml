@@ -4,15 +4,15 @@
     android:id="@+id/rootContainer"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#0B0F19"
+    android:background="#0B0B0D"
     android:orientation="vertical">
 
-    <!-- Top App Bar -->
+    <!-- Quiet Top Bar -->
     <LinearLayout
         android:id="@+id/topBar"
         android:layout_width="match_parent"
-        android:layout_height="56dp"
-        android:background="#0B0F19"
+        android:layout_height="52dp"
+        android:background="#0B0B0D"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingStart="16dp"
@@ -24,11 +24,10 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:fontFamily="sans-serif-medium"
-            android:letterSpacing="0.01"
+            android:letterSpacing="-0.01"
             android:text="KON Media"
-            android:textColor="#F8FAFC"
-            android:textSize="20sp"
-            android:textStyle="bold" />
+            android:textColor="#F4F4F5"
+            android:textSize="18sp" />
 
         <TextView
             android:id="@+id/tvEngineStatus"
@@ -36,10 +35,11 @@
             android:layout_height="wrap_content"
             android:layout_marginEnd="6dp"
             android:background="@drawable/bg_kon_badge"
+            android:fontFamily="sans-serif-medium"
             android:paddingHorizontal="8dp"
             android:paddingVertical="3dp"
             android:text="Loading…"
-            android:textColor="#38BDF8"
+            android:textColor="#A1A1AA"
             android:textSize="11sp"
             android:visibility="gone" />
 
@@ -49,18 +49,18 @@
             android:layout_height="40dp"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="Settings"
-            android:padding="9dp"
+            android:padding="10dp"
             android:scaleType="centerInside"
             android:src="@drawable/ic_kon_settings"
-            app:tint="#94A3B8" />
+            app:tint="#A1A1AA" />
     </LinearLayout>
 
     <View
         android:layout_width="match_parent"
         android:layout_height="1dp"
-        android:background="#1A2336" />
+        android:background="#1A1A1F" />
 
-    <!-- Content Frame switching between 3 tabs -->
+    <!-- Main Tab Frame -->
     <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
@@ -74,17 +74,20 @@
             android:orientation="vertical"
             android:visibility="visible">
 
+            <!-- Single compact search row: [search + paste + clear] [Go] -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="vertical"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
                 android:paddingHorizontal="16dp"
                 android:paddingTop="12dp"
                 android:paddingBottom="10dp">
 
                 <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="48dp"
+                    android:layout_width="0dp"
+                    android:layout_height="44dp"
+                    android:layout_weight="1"
                     android:background="@drawable/bg_kon_input"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
@@ -92,11 +95,11 @@
                     android:paddingEnd="4dp">
 
                     <ImageView
-                        android:layout_width="20dp"
-                        android:layout_height="20dp"
+                        android:layout_width="18dp"
+                        android:layout_height="18dp"
                         android:contentDescription="@null"
                         android:src="@drawable/ic_kon_search"
-                        app:tint="#94A3B8" />
+                        app:tint="#71717A" />
 
                     <EditText
                         android:id="@+id/etSearchInput"
@@ -104,74 +107,56 @@
                         android:layout_height="match_parent"
                         android:layout_weight="1"
                         android:background="@null"
-                        android:hint="Paste link or search"
+                        android:fontFamily="sans-serif"
+                        android:hint="Search or paste link"
                         android:imeOptions="actionSearch"
                         android:inputType="textUri"
                         android:maxLines="1"
                         android:paddingHorizontal="10dp"
                         android:singleLine="true"
-                        android:textColor="#F8FAFC"
-                        android:textColorHint="#64748B"
+                        android:textColor="#F4F4F5"
+                        android:textColorHint="#71717A"
                         android:textSize="14sp" />
 
                     <ImageButton
                         android:id="@+id/btnClearInput"
-                        android:layout_width="36dp"
-                        android:layout_height="36dp"
+                        android:layout_width="34dp"
+                        android:layout_height="34dp"
                         android:background="?attr/selectableItemBackgroundBorderless"
                         android:contentDescription="Clear"
                         android:padding="9dp"
                         android:src="@drawable/ic_kon_close"
                         android:visibility="gone"
-                        app:tint="#94A3B8" />
-                </LinearLayout>
+                        app:tint="#A1A1AA" />
 
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp"
-                    android:orientation="horizontal">
-
-                    <com.google.android.material.button.MaterialButton
+                    <ImageButton
                         android:id="@+id/btnPaste"
-                        style="@style/Widget.Material3.Button.OutlinedButton"
-                        android:layout_width="0dp"
-                        android:layout_height="42dp"
-                        android:layout_marginEnd="6dp"
-                        android:layout_weight="1"
-                        android:insetTop="0dp"
-                        android:insetBottom="0dp"
-                        android:text="Paste"
-                        android:textAllCaps="false"
-                        android:textColor="#F8FAFC"
-                        android:textSize="13sp"
-                        app:backgroundTint="#131A2B"
-                        app:cornerRadius="12dp"
-                        app:icon="@drawable/ic_kon_paste"
-                        app:iconGravity="textStart"
-                        app:iconPadding="6dp"
-                        app:iconSize="16dp"
-                        app:iconTint="#38BDF8"
-                        app:strokeColor="#26324A"
-                        app:strokeWidth="1dp" />
-
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnGo"
-                        style="@style/Widget.Material3.Button"
-                        android:layout_width="0dp"
-                        android:layout_height="42dp"
-                        android:layout_marginStart="6dp"
-                        android:layout_weight="1"
-                        android:insetTop="0dp"
-                        android:insetBottom="0dp"
-                        android:text="Go"
-                        android:textAllCaps="false"
-                        android:textColor="#FFFFFF"
-                        android:textSize="13sp"
-                        android:textStyle="bold"
-                        app:backgroundTint="#0084FF"
-                        app:cornerRadius="12dp" />
+                        android:layout_width="34dp"
+                        android:layout_height="34dp"
+                        android:background="?attr/selectableItemBackgroundBorderless"
+                        android:contentDescription="Paste"
+                        android:padding="8dp"
+                        android:src="@drawable/ic_kon_paste"
+                        app:tint="#A1A1AA" />
                 </LinearLayout>
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnGo"
+                    style="@style/Widget.Material3.Button"
+                    android:layout_width="wrap_content"
+                    android:layout_height="44dp"
+                    android:layout_marginStart="8dp"
+                    android:fontFamily="sans-serif-medium"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:minWidth="0dp"
+                    android:paddingHorizontal="16dp"
+                    android:text="Go"
+                    android:textAllCaps="false"
+                    android:textColor="#0B0B0D"
+                    android:textSize="14sp"
+                    app:backgroundTint="#F4F4F5"
+                    app:cornerRadius="8dp" />
             </LinearLayout>
 
             <com.google.android.material.progressindicator.LinearProgressIndicator
@@ -180,8 +165,8 @@
                 android:layout_height="wrap_content"
                 android:indeterminate="true"
                 android:visibility="gone"
-                app:indicatorColor="#0084FF"
-                app:trackColor="#131A2B"
+                app:indicatorColor="#F4F4F5"
+                app:trackColor="#1B1B20"
                 app:trackThickness="2dp" />
 
             <FrameLayout
@@ -194,8 +179,6 @@
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
                     android:clipToPadding="false"
-                    android:paddingHorizontal="12dp"
-                    android:paddingTop="4dp"
                     android:paddingBottom="12dp" />
 
                 <LinearLayout
@@ -206,21 +189,13 @@
                     android:gravity="center"
                     android:orientation="vertical">
 
-                    <ImageView
-                        android:layout_width="40dp"
-                        android:layout_height="40dp"
-                        android:alpha="0.4"
-                        android:contentDescription="@null"
-                        android:src="@drawable/ic_kon_search"
-                        app:tint="#94A3B8" />
-
                     <TextView
                         android:id="@+id/tvSearchEmpty"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="8dp"
-                        android:text="Search or paste"
-                        android:textColor="#94A3B8"
+                        android:fontFamily="sans-serif"
+                        android:text="Search or paste a link"
+                        android:textColor="#71717A"
                         android:textSize="14sp" />
                 </LinearLayout>
             </FrameLayout>
@@ -236,7 +211,7 @@
 
             <LinearLayout
                 android:layout_width="match_parent"
-                android:layout_height="48dp"
+                android:layout_height="44dp"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
                 android:paddingHorizontal="16dp">
@@ -246,25 +221,32 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
+                    android:fontFamily="sans-serif-medium"
+                    android:fontFeatureSettings="tnum"
                     android:text="Queue"
-                    android:textColor="#94A3B8"
-                    android:textSize="13sp"
-                    android:textStyle="bold" />
+                    android:textColor="#A1A1AA"
+                    android:textSize="13sp" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnClearFinished"
                     style="@style/Widget.Material3.Button.TextButton"
                     android:layout_width="wrap_content"
-                    android:layout_height="36dp"
+                    android:layout_height="34dp"
+                    android:fontFamily="sans-serif-medium"
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
                     android:minWidth="0dp"
-                    android:paddingHorizontal="10dp"
+                    android:paddingHorizontal="8dp"
                     android:text="Clear"
                     android:textAllCaps="false"
-                    android:textColor="#38BDF8"
+                    android:textColor="#A1A1AA"
                     android:textSize="13sp" />
             </LinearLayout>
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:background="#1A1A1F" />
 
             <FrameLayout
                 android:layout_width="match_parent"
@@ -276,7 +258,6 @@
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
                     android:clipToPadding="false"
-                    android:paddingHorizontal="12dp"
                     android:paddingBottom="12dp" />
 
                 <TextView
@@ -284,8 +265,9 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_gravity="center"
+                    android:fontFamily="sans-serif"
                     android:text="No downloads"
-                    android:textColor="#94A3B8"
+                    android:textColor="#71717A"
                     android:textSize="14sp" />
             </FrameLayout>
         </LinearLayout>
@@ -306,7 +288,7 @@
                 android:paddingStart="16dp"
                 android:paddingTop="8dp"
                 android:paddingEnd="8dp"
-                android:paddingBottom="4dp">
+                android:paddingBottom="6dp">
 
                 <com.google.android.material.chip.ChipGroup
                     android:id="@+id/cgLibraryFilter"
@@ -314,6 +296,7 @@
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
                     app:checkedChip="@id/chipFilterAll"
+                    app:chipSpacingHorizontal="8dp"
                     app:selectionRequired="true"
                     app:singleLine="true"
                     app:singleSelection="true">
@@ -323,13 +306,10 @@
                         style="@style/Widget.Material3.Chip.Filter"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
+                        android:fontFamily="sans-serif-medium"
                         android:text="All"
-                        android:textColor="#F8FAFC"
                         android:textSize="13sp"
                         app:checkedIconVisible="false"
-                        app:chipBackgroundColor="#131A2B"
-                        app:chipCornerRadius="10dp"
-                        app:chipStrokeColor="#26324A"
                         app:chipStrokeWidth="1dp" />
 
                     <com.google.android.material.chip.Chip
@@ -337,13 +317,10 @@
                         style="@style/Widget.Material3.Chip.Filter"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
+                        android:fontFamily="sans-serif-medium"
                         android:text="Video"
-                        android:textColor="#F8FAFC"
                         android:textSize="13sp"
                         app:checkedIconVisible="false"
-                        app:chipBackgroundColor="#131A2B"
-                        app:chipCornerRadius="10dp"
-                        app:chipStrokeColor="#26324A"
                         app:chipStrokeWidth="1dp" />
 
                     <com.google.android.material.chip.Chip
@@ -351,13 +328,10 @@
                         style="@style/Widget.Material3.Chip.Filter"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
+                        android:fontFamily="sans-serif-medium"
                         android:text="Audio"
-                        android:textColor="#F8FAFC"
                         android:textSize="13sp"
                         app:checkedIconVisible="false"
-                        app:chipBackgroundColor="#131A2B"
-                        app:chipCornerRadius="10dp"
-                        app:chipStrokeColor="#26324A"
                         app:chipStrokeWidth="1dp" />
                 </com.google.android.material.chip.ChipGroup>
 
@@ -367,10 +341,15 @@
                     android:layout_height="40dp"
                     android:background="?attr/selectableItemBackgroundBorderless"
                     android:contentDescription="Refresh"
-                    android:padding="9dp"
+                    android:padding="10dp"
                     android:src="@drawable/ic_kon_refresh"
-                    app:tint="#94A3B8" />
+                    app:tint="#A1A1AA" />
             </LinearLayout>
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:background="#1A1A1F" />
 
             <FrameLayout
                 android:layout_width="match_parent"
@@ -382,8 +361,6 @@
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
                     android:clipToPadding="false"
-                    android:paddingHorizontal="12dp"
-                    android:paddingTop="4dp"
                     android:paddingBottom="12dp" />
 
                 <TextView
@@ -391,8 +368,9 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_gravity="center"
+                    android:fontFamily="sans-serif"
                     android:text="Empty"
-                    android:textColor="#94A3B8"
+                    android:textColor="#71717A"
                     android:textSize="14sp" />
             </FrameLayout>
         </LinearLayout>
@@ -401,18 +379,18 @@
     <View
         android:layout_width="match_parent"
         android:layout_height="1dp"
-        android:background="#1A2336" />
+        android:background="#1A1A1F" />
 
     <!-- Bottom Navigation -->
     <com.google.android.material.bottomnavigation.BottomNavigationView
         android:id="@+id/bottomNav"
         android:layout_width="match_parent"
-        android:layout_height="64dp"
-        android:background="#0B0F19"
+        android:layout_height="60dp"
+        android:background="#0B0B0D"
         app:itemActiveIndicatorStyle="@null"
-        app:itemIconSize="22dp"
-        app:itemPaddingBottom="10dp"
-        app:itemPaddingTop="10dp"
+        app:itemIconSize="20dp"
+        app:itemPaddingBottom="8dp"
+        app:itemPaddingTop="8dp"
         app:labelVisibilityMode="labeled"
         app:menu="@menu/menu_bottom_nav" />
 </LinearLayout>

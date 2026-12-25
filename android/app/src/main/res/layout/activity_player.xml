@@ -16,7 +16,7 @@
         app:surface_type="surface_view"
         app:use_controller="true" />
 
-    <!-- Audio-only artwork placeholder -->
+    <!-- Minimal audio artwork placeholder -->
     <LinearLayout
         android:id="@+id/audioPlaceholder"
         android:layout_width="wrap_content"
@@ -29,27 +29,27 @@
         <com.google.android.material.card.MaterialCardView
             android:layout_width="112dp"
             android:layout_height="112dp"
-            app:cardBackgroundColor="#131A2B"
-            app:cardCornerRadius="28dp"
+            app:cardBackgroundColor="#131316"
+            app:cardCornerRadius="16dp"
             app:cardElevation="0dp"
-            app:strokeColor="#26324A"
+            app:strokeColor="#232329"
             app:strokeWidth="1dp">
 
             <ImageView
-                android:layout_width="52dp"
-                android:layout_height="52dp"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
                 android:layout_gravity="center"
                 android:contentDescription="@null"
                 android:src="@drawable/ic_kon_audio"
-                app:tint="#38BDF8" />
+                app:tint="#A1A1AA" />
         </com.google.android.material.card.MaterialCardView>
     </LinearLayout>
 
-    <!-- Top overlay bar synced with controller visibility -->
+    <!-- Quiet top overlay synced with controller -->
     <LinearLayout
         android:id="@+id/playerTopOverlay"
         android:layout_width="match_parent"
-        android:layout_height="64dp"
+        android:layout_height="60dp"
         android:background="#99000000"
         android:gravity="center_vertical"
         android:orientation="horizontal"
@@ -61,9 +61,9 @@
             android:layout_height="44dp"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="Back"
-            android:padding="10dp"
+            android:padding="11dp"
             android:src="@drawable/ic_kon_back"
-            app:tint="#F8FAFC" />
+            app:tint="#F4F4F5" />
 
         <TextView
             android:id="@+id/tvPlayerTitle"
@@ -72,11 +72,11 @@
             android:layout_marginHorizontal="6dp"
             android:layout_weight="1"
             android:ellipsize="end"
+            android:fontFamily="sans-serif-medium"
             android:maxLines="1"
             android:text="Playing"
-            android:textColor="#F8FAFC"
-            android:textSize="15sp"
-            android:textStyle="bold" />
+            android:textColor="#F4F4F5"
+            android:textSize="15sp" />
 
         <ImageButton
             android:id="@+id/btnPlayerRotate"
@@ -84,8 +84,8 @@
             android:layout_height="44dp"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="Rotate"
-            android:padding="10dp"
+            android:padding="11dp"
             android:src="@drawable/ic_kon_rotate"
-            app:tint="#F8FAFC" />
+            app:tint="#F4F4F5" />
     </LinearLayout>
 </FrameLayout>

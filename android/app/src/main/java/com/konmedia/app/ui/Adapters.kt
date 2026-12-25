@@ -21,12 +21,12 @@ import com.konmedia.app.engine.formatDuration
 import com.konmedia.app.engine.formatSize
 import java.util.Locale
 
-private val COLOR_PRIMARY = Color.parseColor("#0084FF")
-private val COLOR_ACCENT = Color.parseColor("#38BDF8")
-private val COLOR_SUCCESS = Color.parseColor("#10B981")
+private val COLOR_PRIMARY = Color.parseColor("#F4F4F5")
+private val COLOR_ACCENT = Color.parseColor("#A1A1AA")
+private val COLOR_SUCCESS = Color.parseColor("#22C55E")
 private val COLOR_DANGER = Color.parseColor("#EF4444")
-private val COLOR_MUTED = Color.parseColor("#94A3B8")
-private val COLOR_STOPPED = Color.parseColor("#64748B")
+private val COLOR_MUTED = Color.parseColor("#A1A1AA")
+private val COLOR_STOPPED = Color.parseColor("#71717A")
 
 class SearchResultAdapter(
     private val onWatch: (SearchResult) -> Unit,
@@ -114,9 +114,7 @@ class DownloadJobAdapter(
             b.ivJobIcon.setImageResource(
                 if (job.format.isAudio) R.drawable.ic_kon_audio else R.drawable.ic_kon_video
             )
-            b.ivJobIcon.imageTintList = ColorStateList.valueOf(
-                if (job.format.isAudio) COLOR_SUCCESS else COLOR_ACCENT
-            )
+            b.ivJobIcon.imageTintList = ColorStateList.valueOf(COLOR_MUTED)
         }
 
         val pct = job.progress.toInt().coerceIn(0, 100)
@@ -268,9 +266,7 @@ class LibraryMediaAdapter(
         b.ivMediaType.setImageResource(
             if (item.isVideo) R.drawable.ic_kon_video else R.drawable.ic_kon_audio
         )
-        b.ivMediaType.imageTintList = ColorStateList.valueOf(
-            if (item.isVideo) COLOR_ACCENT else COLOR_SUCCESS
-        )
+        b.ivMediaType.imageTintList = ColorStateList.valueOf(COLOR_MUTED)
 
         b.root.setOnClickListener { onPlay(item) }
         b.btnShare.setOnClickListener { onShare(item) }

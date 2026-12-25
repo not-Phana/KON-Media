@@ -1,41 +1,36 @@
 <?xml version="1.0" encoding="utf-8"?>
-<com.google.android.material.card.MaterialCardView xmlns:android="http://schemas.android.com/apk/res/android"
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_marginHorizontal="4dp"
-    android:layout_marginVertical="5dp"
+    android:background="?attr/selectableItemBackground"
     android:clickable="true"
     android:focusable="true"
-    app:cardBackgroundColor="#131A2B"
-    app:cardCornerRadius="14dp"
-    app:cardElevation="0dp"
-    app:rippleColor="#1F0084FF"
-    app:strokeColor="#1E2942"
-    app:strokeWidth="1dp">
+    android:orientation="vertical">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:padding="10dp">
+        android:paddingHorizontal="16dp"
+        android:paddingVertical="12dp">
 
         <com.google.android.material.card.MaterialCardView
-            android:layout_width="56dp"
-            android:layout_height="56dp"
-            app:cardBackgroundColor="#1C253B"
-            app:cardCornerRadius="12dp"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            app:cardBackgroundColor="#1B1B20"
+            app:cardCornerRadius="8dp"
             app:cardElevation="0dp">
 
             <ImageView
                 android:id="@+id/ivMediaType"
-                android:layout_width="26dp"
-                android:layout_height="26dp"
+                android:layout_width="22dp"
+                android:layout_height="22dp"
                 android:layout_gravity="center"
                 android:contentDescription="@null"
                 android:src="@drawable/ic_kon_video"
-                app:tint="#38BDF8" />
+                app:tint="#A1A1AA" />
         </com.google.android.material.card.MaterialCardView>
 
         <LinearLayout
@@ -50,19 +45,21 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
+                android:fontFamily="sans-serif-medium"
                 android:maxLines="2"
-                android:textColor="#F8FAFC"
-                android:textSize="13sp"
-                android:textStyle="bold" />
+                android:textColor="#F4F4F5"
+                android:textSize="14sp" />
 
             <TextView
                 android:id="@+id/tvMediaMeta"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="3dp"
+                android:layout_marginTop="2dp"
                 android:ellipsize="end"
+                android:fontFamily="sans-serif"
+                android:fontFeatureSettings="tnum"
                 android:maxLines="1"
-                android:textColor="#94A3B8"
+                android:textColor="#A1A1AA"
                 android:textSize="12sp" />
         </LinearLayout>
 
@@ -72,9 +69,9 @@
             android:layout_height="38dp"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="Share"
-            android:padding="9dp"
+            android:padding="10dp"
             android:src="@drawable/ic_kon_share"
-            app:tint="#94A3B8" />
+            app:tint="#A1A1AA" />
 
         <ImageButton
             android:id="@+id/btnDelete"
@@ -82,8 +79,14 @@
             android:layout_height="38dp"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="Delete"
-            android:padding="9dp"
+            android:padding="10dp"
             android:src="@drawable/ic_kon_delete"
-            app:tint="#EF4444" />
+            app:tint="#71717A" />
     </LinearLayout>
-</com.google.android.material.card.MaterialCardView>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:layout_marginStart="76dp"
+        android:background="#1A1A1F" />
+</LinearLayout>

@@ -9,26 +9,25 @@
     android:paddingTop="12dp"
     android:paddingBottom="24dp">
 
-    <!-- Drag Handle -->
+    <!-- Drag handle -->
     <View
-        android:layout_width="40dp"
+        android:layout_width="36dp"
         android:layout_height="4dp"
         android:layout_gravity="center_horizontal"
         android:layout_marginBottom="16dp"
         android:background="@drawable/bg_kon_badge" />
 
-    <!-- Header Preview -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:gravity="center_vertical"
+        android:gravity="top"
         android:orientation="horizontal">
 
         <com.google.android.material.card.MaterialCardView
             android:layout_width="116dp"
             android:layout_height="66dp"
-            app:cardBackgroundColor="#1C253B"
-            app:cardCornerRadius="10dp"
+            app:cardBackgroundColor="#1B1B20"
+            app:cardCornerRadius="8dp"
             app:cardElevation="0dp">
 
             <ImageView
@@ -44,12 +43,13 @@
                 android:layout_height="wrap_content"
                 android:layout_gravity="bottom|end"
                 android:layout_margin="4dp"
-                android:background="#CC0B0F19"
+                android:background="#CC0B0B0D"
+                android:fontFamily="sans-serif-medium"
+                android:fontFeatureSettings="tnum"
                 android:paddingHorizontal="5dp"
                 android:paddingVertical="1dp"
-                android:textColor="#F8FAFC"
+                android:textColor="#F4F4F5"
                 android:textSize="10sp"
-                android:textStyle="bold"
                 android:visibility="gone" />
         </com.google.android.material.card.MaterialCardView>
 
@@ -65,10 +65,10 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
+                android:fontFamily="sans-serif-medium"
                 android:maxLines="2"
-                android:textColor="#F8FAFC"
-                android:textSize="15sp"
-                android:textStyle="bold" />
+                android:textColor="#F4F4F5"
+                android:textSize="15sp" />
 
             <TextView
                 android:id="@+id/tvSheetMeta"
@@ -76,8 +76,10 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
                 android:ellipsize="end"
+                android:fontFamily="sans-serif"
+                android:fontFeatureSettings="tnum"
                 android:maxLines="1"
-                android:textColor="#94A3B8"
+                android:textColor="#A1A1AA"
                 android:textSize="12sp" />
         </LinearLayout>
     </LinearLayout>
@@ -87,10 +89,10 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="18dp"
         android:layout_marginBottom="8dp"
+        android:fontFamily="sans-serif-medium"
         android:text="Quality"
-        android:textColor="#94A3B8"
-        android:textSize="12sp"
-        android:textStyle="bold" />
+        android:textColor="#A1A1AA"
+        android:textSize="12sp" />
 
     <com.google.android.material.chip.ChipGroup
         android:id="@+id/cgFormats"
@@ -111,44 +113,35 @@
             android:id="@+id/btnSheetWatch"
             style="@style/Widget.Material3.Button.OutlinedButton"
             android:layout_width="0dp"
-            android:layout_height="48dp"
+            android:layout_height="46dp"
             android:layout_marginEnd="6dp"
             android:layout_weight="1"
+            android:fontFamily="sans-serif-medium"
             android:insetTop="0dp"
             android:insetBottom="0dp"
             android:text="Watch"
             android:textAllCaps="false"
-            android:textColor="#F8FAFC"
+            android:textColor="#F4F4F5"
             android:textSize="14sp"
-            app:cornerRadius="14dp"
-            app:icon="@drawable/ic_kon_play"
-            app:iconGravity="textStart"
-            app:iconPadding="6dp"
-            app:iconSize="16dp"
-            app:iconTint="#38BDF8"
-            app:strokeColor="#26324A"
+            app:cornerRadius="8dp"
+            app:strokeColor="#27272E"
             app:strokeWidth="1dp" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnSheetDownload"
             style="@style/Widget.Material3.Button"
             android:layout_width="0dp"
-            android:layout_height="48dp"
+            android:layout_height="46dp"
             android:layout_marginStart="6dp"
             android:layout_weight="1.5"
+            android:fontFamily="sans-serif-medium"
             android:insetTop="0dp"
             android:insetBottom="0dp"
             android:text="Download"
             android:textAllCaps="false"
-            android:textColor="#FFFFFF"
+            android:textColor="#0B0B0D"
             android:textSize="14sp"
-            android:textStyle="bold"
-            app:backgroundTint="#0084FF"
-            app:cornerRadius="14dp"
-            app:icon="@drawable/ic_kon_download"
-            app:iconGravity="textStart"
-            app:iconPadding="6dp"
-            app:iconSize="16dp"
-            app:iconTint="#FFFFFF" />
+            app:backgroundTint="#F4F4F5"
+            app:cornerRadius="8dp" />
     </LinearLayout>
 </LinearLayout>

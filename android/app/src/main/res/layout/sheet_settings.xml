@@ -9,9 +9,9 @@
     android:paddingTop="12dp"
     android:paddingBottom="28dp">
 
-    <!-- Drag Handle -->
+    <!-- Drag handle -->
     <View
-        android:layout_width="40dp"
+        android:layout_width="36dp"
         android:layout_height="4dp"
         android:layout_gravity="center_horizontal"
         android:layout_marginBottom="16dp"
@@ -20,20 +20,20 @@
     <TextView
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
+        android:fontFamily="sans-serif-medium"
         android:text="Settings"
-        android:textColor="#F8FAFC"
-        android:textSize="18sp"
-        android:textStyle="bold" />
+        android:textColor="#F4F4F5"
+        android:textSize="17sp" />
 
     <TextView
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginTop="18dp"
         android:layout_marginBottom="8dp"
+        android:fontFamily="sans-serif-medium"
         android:text="Default quality"
-        android:textColor="#94A3B8"
-        android:textSize="12sp"
-        android:textStyle="bold" />
+        android:textColor="#A1A1AA"
+        android:textSize="12sp" />
 
     <com.google.android.material.chip.ChipGroup
         android:id="@+id/cgDefaultQuality"
@@ -49,67 +49,61 @@
             style="@style/Widget.Material3.Chip.Filter"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:fontFamily="sans-serif-medium"
             android:text="1080p"
-            android:textColor="#F8FAFC"
-            app:checkedIconVisible="false"
-            app:chipCornerRadius="10dp" />
+            app:checkedIconVisible="false" />
 
         <com.google.android.material.chip.Chip
             android:id="@+id/chipQ720"
             style="@style/Widget.Material3.Chip.Filter"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:fontFamily="sans-serif-medium"
             android:text="720p"
-            android:textColor="#F8FAFC"
-            app:checkedIconVisible="false"
-            app:chipCornerRadius="10dp" />
+            app:checkedIconVisible="false" />
 
         <com.google.android.material.chip.Chip
             android:id="@+id/chipQ480"
             style="@style/Widget.Material3.Chip.Filter"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:fontFamily="sans-serif-medium"
             android:text="480p"
-            android:textColor="#F8FAFC"
-            app:checkedIconVisible="false"
-            app:chipCornerRadius="10dp" />
+            app:checkedIconVisible="false" />
 
         <com.google.android.material.chip.Chip
             android:id="@+id/chipQBest"
             style="@style/Widget.Material3.Chip.Filter"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:fontFamily="sans-serif-medium"
             android:text="Best"
-            android:textColor="#F8FAFC"
-            app:checkedIconVisible="false"
-            app:chipCornerRadius="10dp" />
+            app:checkedIconVisible="false" />
 
         <com.google.android.material.chip.Chip
             android:id="@+id/chipQMp3"
             style="@style/Widget.Material3.Chip.Filter"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:fontFamily="sans-serif-medium"
             android:text="MP3"
-            android:textColor="#F8FAFC"
-            app:checkedIconVisible="false"
-            app:chipCornerRadius="10dp" />
+            app:checkedIconVisible="false" />
 
         <com.google.android.material.chip.Chip
             android:id="@+id/chipQM4a"
             style="@style/Widget.Material3.Chip.Filter"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:fontFamily="sans-serif-medium"
             android:text="M4A"
-            android:textColor="#F8FAFC"
-            app:checkedIconVisible="false"
-            app:chipCornerRadius="10dp" />
+            app:checkedIconVisible="false" />
     </com.google.android.material.chip.ChipGroup>
 
     <View
         android:layout_width="match_parent"
         android:layout_height="1dp"
         android:layout_marginVertical="16dp"
-        android:background="#26324A" />
+        android:background="#232329" />
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -121,8 +115,9 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
+            android:fontFamily="sans-serif"
             android:text="Wi-Fi only"
-            android:textColor="#F8FAFC"
+            android:textColor="#F4F4F5"
             android:textSize="15sp" />
 
         <com.google.android.material.materialswitch.MaterialSwitch
@@ -135,7 +130,7 @@
         android:layout_width="match_parent"
         android:layout_height="1dp"
         android:layout_marginVertical="16dp"
-        android:background="#26324A" />
+        android:background="#232329" />
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -149,25 +144,26 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:ellipsize="end"
+            android:fontFamily="sans-serif"
             android:maxLines="1"
             android:text="Engine"
-            android:textColor="#94A3B8"
+            android:textColor="#A1A1AA"
             android:textSize="14sp" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnUpdateEngine"
-            style="@style/Widget.Material3.Button.TonalButton"
+            style="@style/Widget.Material3.Button.OutlinedButton"
             android:layout_width="wrap_content"
-            android:layout_height="40dp"
+            android:layout_height="38dp"
+            android:fontFamily="sans-serif-medium"
             android:insetTop="0dp"
             android:insetBottom="0dp"
-            android:text="Update engine"
+            android:text="Update"
             android:textAllCaps="false"
-            android:textColor="#F8FAFC"
+            android:textColor="#F4F4F5"
             android:textSize="13sp"
-            app:backgroundTint="#1C253B"
-            app:cornerRadius="10dp"
-            app:strokeColor="#26324A"
+            app:cornerRadius="8dp"
+            app:strokeColor="#27272E"
             app:strokeWidth="1dp" />
     </LinearLayout>
 </LinearLayout>

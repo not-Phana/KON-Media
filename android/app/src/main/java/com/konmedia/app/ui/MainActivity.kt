@@ -57,13 +57,15 @@ class MainActivity : AppCompatActivity() {
     private var activeTask: Job? = null
     private var pendingDownloadAfterPermission: (() -> Unit)? = null
 
-    private val colorPrimary = Color.parseColor("#0084FF")
-    private val colorSurfaceAlt = Color.parseColor("#1C253B")
-    private val colorBorder = Color.parseColor("#26324A")
-    private val colorText = Color.parseColor("#F8FAFC")
-    private val colorMuted = Color.parseColor("#94A3B8")
+    private val colorPrimary = Color.parseColor("#F4F4F5")
+    private val colorOnPrimary = Color.parseColor("#0B0B0D")
+    private val colorSurfaceAlt = Color.parseColor("#1B1B20")
+    private val colorBorder = Color.parseColor("#27272E")
+    private val colorText = Color.parseColor("#F4F4F5")
+    private val colorMuted = Color.parseColor("#A1A1AA")
+    private val colorSubtle = Color.parseColor("#71717A")
     private val colorDanger = Color.parseColor("#EF4444")
-    private val colorAccent = Color.parseColor("#38BDF8")
+    private val colorAccent = Color.parseColor("#A1A1AA")
 
     private val notificationPermLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -111,11 +113,11 @@ class MainActivity : AppCompatActivity() {
     private fun setupStyleStateLists() {
         val navColors = ColorStateList(
             arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-            intArrayOf(colorPrimary, colorMuted)
+            intArrayOf(colorPrimary, colorSubtle)
         )
         binding.bottomNav.itemIconTintList = navColors
         binding.bottomNav.itemTextColor = navColors
-        binding.bottomNav.itemRippleColor = ColorStateList.valueOf(Color.parseColor("#1F0084FF"))
+        binding.bottomNav.itemRippleColor = ColorStateList.valueOf(Color.parseColor("#18FFFFFF"))
 
         listOf(
             binding.chipFilterAll,
@@ -133,8 +135,16 @@ class MainActivity : AppCompatActivity() {
             arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
             intArrayOf(colorPrimary, colorBorder)
         )
+        chip.setTextColor(
+            ColorStateList(
+                arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                intArrayOf(colorOnPrimary, colorMuted)
+            )
+        )
         chip.chipStrokeWidth = resources.displayMetrics.density * 1f
-        chip.setTextColor(colorText)
+        chip.shapeAppearanceModel = chip.shapeAppearanceModel.toBuilder()
+            .setAllCornerSizes(resources.displayMetrics.density * 8f)
+            .build()
         chip.isCheckedIconVisible = false
     }
 
@@ -524,7 +534,6 @@ class MainActivity : AppCompatActivity() {
                 text = compactFormatLabel(option)
                 isCheckable = true
                 textSize = 13f
-                chipCornerRadius = resources.displayMetrics.density * 10f
                 applyChipStyle(this)
             }
             chipToFormat[chip.id] = option
@@ -639,7 +648,7 @@ class MainActivity : AppCompatActivity() {
                 try {
                     val status = MediaRepository.updateEngine(this@MainActivity)
                     sheetBinding.tvUpdateStatus.text = status
-                    sheetBinding.tvUpdateStatus.setTextColor(Color.parseColor("#10B981"))
+                    sheetBinding.tvUpdateStatus.setTextColor(Color.parseColor("#22C55E"))
                 } catch (t: Throwable) {
                     sheetBinding.tvUpdateStatus.text = MediaRepository.friendlyError(t)
                     sheetBinding.tvUpdateStatus.setTextColor(colorDanger)
