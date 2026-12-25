@@ -16,6 +16,9 @@ import com.yausername.youtubedl_android.YoutubeDLRequest
 import com.yausername.youtubedl_android.mapper.VideoFormat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -23,6 +26,7 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.RandomAccessFile
 import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
 import java.net.URL
@@ -31,6 +35,8 @@ import java.net.UnknownHostException
 import java.util.Collections
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicLong
 import javax.net.ssl.SSLException
 
 object MediaRepository {
@@ -39,6 +45,10 @@ object MediaRepository {
 
     private const val BEST_MP4_SELECTOR =
         "bestvideo[vcodec^=avc1]+bestaudio[acodec^=mp4a]/bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best[ext=mp4]/best"
+
+    private const val PARALLEL_HTTP_PARTS = 6
+    private const val PARALLEL_HTTP_MIN_BYTES = 2L * 1024L * 1024L
+    private const val STREAM_BUFFER_BYTES = 256 * 1024
 
     private val DIRECT_DOWNLOAD_EXTS = setOf(
         "mp4", "webm", "mkv", "mov", "mp3", "m4a", "wav", "ogg", "flac", "aac"
@@ -51,7 +61,7 @@ object MediaRepository {
     private val UNSAFE_FILE_CHARS = Regex("""[\\/:*?"<>|\x00-\x1F]+""")
 
     private val cancelledJobs: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
-    private val activeHttpConnections = ConcurrentHashMap<String, HttpURLConnection>()
+    private val activeHttpConnections = ConcurrentHashMap<String, CopyOnWriteArrayList<HttpURLConnection>>()
 
     private const val SEARCH_CACHE_TTL_MS = 5 * 60 * 1000L
     private const val SEARCH_CACHE_MAX = 40
@@ -515,7 +525,7 @@ object MediaRepository {
             onProgress(state)
             state
         } finally {
-            activeHttpConnections.remove(job.id)
+            activeHttpConnections.remove(job.id)?.forEach { runCatching { it.disconnect() } }
             cancelledJobs.remove(job.id)
             runCatching { tmpDir.deleteRecursively() }
         }
@@ -524,8 +534,7 @@ object MediaRepository {
     fun cancel(jobId: String) {
         cancelledJobs.add(jobId)
         runCatching { YoutubeDL.getInstance().destroyProcessById(jobId) }
-        val conn = activeHttpConnections.remove(jobId)
-        runCatching { conn?.disconnect() }
+        activeHttpConnections.remove(jobId)?.forEach { runCatching { it.disconnect() } }
     }
 
     suspend fun updateEngine(context: Context): String = withContext(Dispatchers.IO) {
@@ -620,7 +629,15 @@ object MediaRepository {
             addOption("--no-playlist")
             addOption("--no-warnings")
             addOption("--no-mtime")
-            addOption("--add-metadata")
+            addOption("--no-check-formats")
+            // Speed flags: bypass single-stream throttling + 8x parallel fragments + 1 MiB buffer
+            addOption("--concurrent-fragments", "8")
+            addOption("--http-chunk-size", "10M")
+            addOption("--buffer-size", "1024K")
+            addOption("--socket-timeout", "15")
+            addOption("--retries", "5")
+            addOption("--fragment-retries", "5")
+            addOption("--file-access-retries", "5")
             if (job.format.isAudio) {
                 addOption("-x")
                 addOption("--audio-format", job.format.ext.lowercase(Locale.US))
@@ -671,51 +688,175 @@ object MediaRepository {
         return pickOutputFile(tmpDir, job.format.ext.lowercase(Locale.US))
     }
 
+    private fun openFollowedConnection(
+        jobId: String,
+        initialUrl: String,
+        method: String = "GET",
+        rangeHeader: String? = null
+    ): Pair<String, HttpURLConnection> {
+        var currentUrl = initialUrl
+        var redirects = 0
+        val conns = activeHttpConnections.computeIfAbsent(jobId) { CopyOnWriteArrayList() }
+
+        while (true) {
+            if (isCancelled(jobId)) throw CancellationException("Cancelled")
+            val nextConn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = method
+                connectTimeout = 12_000
+                readTimeout = 25_000
+                instanceFollowRedirects = false
+                setRequestProperty("User-Agent", "KON-Media-Android/1.3")
+                setRequestProperty("Accept-Encoding", "identity")
+                if (rangeHeader != null) {
+                    setRequestProperty("Range", rangeHeader)
+                }
+            }
+            conns.add(nextConn)
+
+            val code = nextConn.responseCode
+            if (code in 300..399 && redirects < 6) {
+                val location = nextConn.getHeaderField("Location")
+                conns.remove(nextConn)
+                runCatching { nextConn.disconnect() }
+                if (location.isNullOrBlank()) throw IllegalStateException("Redirect failed")
+                currentUrl = URL(URL(currentUrl), location).toString()
+                redirects++
+                continue
+            }
+            return currentUrl to nextConn
+        }
+    }
+
     private suspend fun downloadDirectHttp(
         job: DownloadJob,
         tmpDir: File,
         ext: String,
         onProgress: (DownloadJob) -> Unit
     ): File {
-        var currentUrl = job.url
-        var conn: HttpURLConnection? = null
-        var redirects = 0
-
+        val outFile = File(tmpDir, "direct_${job.id}.$ext")
         try {
-            while (true) {
-                val nextConn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 15_000
-                    readTimeout = 30_000
-                    instanceFollowRedirects = false
-                    setRequestProperty("User-Agent", "KON-Media-Android/1.0")
+            // Probe final URL, file size, and HTTP Range support
+            val (resolvedUrl, supportsRange, totalBytes) = try {
+                val (finalUrl, probeConn) = openFollowedConnection(job.id, job.url, method = "HEAD")
+                try {
+                    if (probeConn.responseCode in 200..299) {
+                        val acceptRanges = probeConn.getHeaderField("Accept-Ranges").orEmpty()
+                        Triple(finalUrl, acceptRanges.contains("bytes", ignoreCase = true), probeConn.contentLengthLong)
+                    } else {
+                        Triple(finalUrl, false, -1L)
+                    }
+                } finally {
+                    activeHttpConnections[job.id]?.remove(probeConn)
+                    runCatching { probeConn.disconnect() }
                 }
-                conn = nextConn
-                activeHttpConnections[job.id] = nextConn
-
-                val code = nextConn.responseCode
-                if (code in 300..399 && redirects < 5) {
-                    val location = nextConn.getHeaderField("Location")
-                    nextConn.disconnect()
-                    if (location.isNullOrBlank()) throw IllegalStateException("Redirect failed")
-                    currentUrl = URL(URL(currentUrl), location).toString()
-                    redirects++
-                    continue
-                }
-                if (code !in 200..299) {
-                    throw IllegalStateException("HTTP error $code")
-                }
-                break
+            } catch (_: Throwable) {
+                Triple(job.url, false, -1L)
             }
 
-            val totalBytes = conn!!.contentLengthLong
-            val outFile = File(tmpDir, "direct_${job.id}.$ext")
+            if (supportsRange && totalBytes >= PARALLEL_HTTP_MIN_BYTES) {
+                return try {
+                    downloadDirectParallel(job, resolvedUrl, totalBytes, outFile, onProgress)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    outFile.delete()
+                    downloadDirectSingle(job, resolvedUrl, outFile, onProgress)
+                }
+            }
+
+            return downloadDirectSingle(job, resolvedUrl, outFile, onProgress)
+        } finally {
+            activeHttpConnections.remove(job.id)?.forEach { runCatching { it.disconnect() } }
+        }
+    }
+
+    private suspend fun downloadDirectParallel(
+        job: DownloadJob,
+        url: String,
+        totalBytes: Long,
+        outFile: File,
+        onProgress: (DownloadJob) -> Unit
+    ): File = coroutineScope {
+        RandomAccessFile(outFile, "rw").use { raf -> raf.setLength(totalBytes) }
+
+        val partCount = PARALLEL_HTTP_PARTS.coerceAtMost(((totalBytes / (512L * 1024L)).toInt()).coerceAtLeast(1))
+        val chunkSize = (totalBytes + partCount - 1L) / partCount
+        val downloaded = AtomicLong(0L)
+        val lastEmitMs = AtomicLong(0L)
+        val startMs = System.currentTimeMillis()
+
+        val tasks = (0 until partCount).map { idx ->
+            val start = idx * chunkSize
+            val end = ((idx + 1) * chunkSize - 1L).coerceAtMost(totalBytes - 1L)
+            async(Dispatchers.IO) {
+                if (start > end) return@async
+                val (_, partConn) = openFollowedConnection(job.id, url, rangeHeader = "bytes=$start-$end")
+                try {
+                    if (partConn.responseCode != HttpURLConnection.HTTP_PARTIAL) {
+                        throw IllegalStateException("Range unsupported (${partConn.responseCode})")
+                    }
+                    partConn.inputStream.use { input ->
+                        RandomAccessFile(outFile, "rw").use { raf ->
+                            raf.seek(start)
+                            val buffer = ByteArray(STREAM_BUFFER_BYTES)
+                            while (true) {
+                                currentCoroutineContext().ensureActive()
+                                if (isCancelled(job.id)) throw CancellationException("Cancelled")
+                                val read = input.read(buffer)
+                                if (read <= 0) break
+                                raf.write(buffer, 0, read)
+                                val done = downloaded.addAndGet(read.toLong())
+
+                                val now = System.currentTimeMillis()
+                                val prev = lastEmitMs.get()
+                                if (now - prev >= 180L && lastEmitMs.compareAndSet(prev, now)) {
+                                    val elapsedSec = ((now - startMs) / 1000.0).coerceAtLeast(0.1)
+                                    val bps = (done / elapsedSec).toLong()
+                                    val pct = ((done * 100.0) / totalBytes).toFloat().coerceIn(0f, 99f)
+                                    val etaSec = if (bps > 0L) ((totalBytes - done) / bps).coerceAtLeast(0L) else 0L
+                                    onProgress(
+                                        job.copy(
+                                            status = DownloadStatus.DOWNLOADING,
+                                            progress = pct,
+                                            speedText = "${formatSize(bps)}/s",
+                                            etaText = formatEta(etaSec),
+                                            error = null
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } finally {
+                    activeHttpConnections[job.id]?.remove(partConn)
+                    runCatching { partConn.disconnect() }
+                }
+            }
+        }
+        tasks.awaitAll()
+        outFile
+    }
+
+    private suspend fun downloadDirectSingle(
+        job: DownloadJob,
+        url: String,
+        outFile: File,
+        onProgress: (DownloadJob) -> Unit
+    ): File {
+        val (_, conn) = openFollowedConnection(job.id, url)
+        try {
+            if (conn.responseCode !in 200..299) {
+                throw IllegalStateException("HTTP error ${conn.responseCode}")
+            }
+
+            val totalBytes = conn.contentLengthLong
             var downloaded = 0L
             val startMs = System.currentTimeMillis()
             var lastEmitMs = 0L
 
             conn.inputStream.use { input ->
                 FileOutputStream(outFile).use { output ->
-                    val buffer = ByteArray(64 * 1024)
+                    val buffer = ByteArray(STREAM_BUFFER_BYTES)
                     while (true) {
                         currentCoroutineContext().ensureActive()
                         if (isCancelled(job.id)) {
@@ -727,7 +868,7 @@ object MediaRepository {
                         downloaded += read
 
                         val now = System.currentTimeMillis()
-                        if (now - lastEmitMs >= 200L) {
+                        if (now - lastEmitMs >= 180L) {
                             lastEmitMs = now
                             val elapsedSec = ((now - startMs) / 1000.0).coerceAtLeast(0.1)
                             val bps = (downloaded / elapsedSec).toLong()
@@ -757,8 +898,8 @@ object MediaRepository {
             }
             return outFile
         } finally {
-            activeHttpConnections.remove(job.id)
-            runCatching { conn?.disconnect() }
+            activeHttpConnections[job.id]?.remove(conn)
+            runCatching { conn.disconnect() }
         }
     }
 
@@ -784,7 +925,7 @@ object MediaRepository {
                     ?: throw IllegalStateException("Cannot open output")
                 out.use { output ->
                     FileInputStream(sourceFile).use { input ->
-                        input.copyTo(output, bufferSize = 64 * 1024)
+                        input.copyTo(output, bufferSize = STREAM_BUFFER_BYTES)
                     }
                 }
                 val doneValues = ContentValues().apply {
@@ -811,7 +952,7 @@ object MediaRepository {
             val destFile = resolveUniqueFile(targetDir, displayName)
             FileInputStream(sourceFile).use { input ->
                 FileOutputStream(destFile).use { output ->
-                    input.copyTo(output, bufferSize = 64 * 1024)
+                    input.copyTo(output, bufferSize = STREAM_BUFFER_BYTES)
                 }
             }
             MediaScannerConnection.scanFile(

@@ -28,7 +28,8 @@ import java.util.UUID
 class DownloadService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var workerJob: Job? = null
+    private val activeWorkers = java.util.concurrent.atomic.AtomicInteger(0)
+    private val maxConcurrentWorkers = 2
     private lateinit var notificationManager: NotificationManager
 
     override fun onCreate() {
@@ -55,13 +56,13 @@ class DownloadService : Service() {
 
         promoteToForeground(buildProgressNotification(activeJob))
 
-        if (activeJob == null && workerJob?.isActive != true) {
+        if (activeJob == null && activeWorkers.get() == 0) {
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
             stopSelf(startId)
             return START_NOT_STICKY
         }
 
-        startQueueLoopIfNeeded()
+        startQueueWorkersIfNeeded()
         return START_NOT_STICKY
     }
 
@@ -70,34 +71,60 @@ class DownloadService : Service() {
         super.onDestroy()
     }
 
-    private fun startQueueLoopIfNeeded() {
-        if (workerJob?.isActive == true) return
-        workerJob = serviceScope.launch {
-            while (true) {
-                val next = _jobs.value.firstOrNull { it.status == DownloadStatus.QUEUED } ?: break
+    private fun claimNextQueuedJob(): DownloadJob? {
+        var claimed: DownloadJob? = null
+        _jobs.update { list ->
+            val idx = list.indexOfFirst { it.status == DownloadStatus.QUEUED }
+            if (idx == -1) {
+                list
+            } else {
+                val started = list[idx].copy(status = DownloadStatus.DOWNLOADING, error = null)
+                claimed = started
+                list.toMutableList().apply { set(idx, started) }
+            }
+        }
+        return claimed
+    }
 
-                val finalState = MediaRepository.download(applicationContext, next) { progressJob ->
-                    updateJob(progressJob)
-                    if (progressJob.status == DownloadStatus.DOWNLOADING ||
-                        progressJob.status == DownloadStatus.MERGING
-                    ) {
-                        notificationManager.notify(
-                            NOTIFICATION_ID_PROGRESS,
-                            buildProgressNotification(progressJob)
-                        )
+    private fun startQueueWorkersIfNeeded() {
+        while (activeWorkers.get() < maxConcurrentWorkers && _jobs.value.any { it.status == DownloadStatus.QUEUED }) {
+            val workerNum = activeWorkers.incrementAndGet()
+            if (workerNum > maxConcurrentWorkers) {
+                activeWorkers.decrementAndGet()
+                return
+            }
+            serviceScope.launch {
+                try {
+                    while (true) {
+                        val next = claimNextQueuedJob() ?: break
+
+                        val finalState = MediaRepository.download(applicationContext, next) { progressJob ->
+                            updateJob(progressJob)
+                            if (progressJob.status == DownloadStatus.DOWNLOADING ||
+                                progressJob.status == DownloadStatus.MERGING
+                            ) {
+                                notificationManager.notify(
+                                    NOTIFICATION_ID_PROGRESS,
+                                    buildProgressNotification(progressJob)
+                                )
+                            }
+                        }
+
+                        updateJob(finalState)
+                        when (finalState.status) {
+                            DownloadStatus.COMPLETED -> showCompletionNotification(finalState, success = true)
+                            DownloadStatus.FAILED -> showCompletionNotification(finalState, success = false)
+                            else -> Unit
+                        }
+                    }
+                } finally {
+                    val remaining = activeWorkers.decrementAndGet()
+                    if (remaining == 0 && _jobs.value.none { it.status == DownloadStatus.QUEUED }) {
+                        ServiceCompat.stopForeground(this@DownloadService, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                        stopSelf()
                     }
                 }
-
-                updateJob(finalState)
-                when (finalState.status) {
-                    DownloadStatus.COMPLETED -> showCompletionNotification(finalState, success = true)
-                    DownloadStatus.FAILED -> showCompletionNotification(finalState, success = false)
-                    else -> Unit
-                }
             }
-
-            ServiceCompat.stopForeground(this@DownloadService, ServiceCompat.STOP_FOREGROUND_REMOVE)
-            stopSelf()
         }
     }
 
