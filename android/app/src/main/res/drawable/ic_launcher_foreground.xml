@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Rounded play/media emblem centered within the 66dp adaptive safe zone -->
+    <path android:pathData="M37,30 L71,30 A7,7 0 0,1 78,37 L78,71 A7,7 0 0,1 71,78 L37,78 A7,7 0 0,1 30,71 L30,37 A7,7 0 0,1 37,30 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endColor="#38BDF8"
+                android:endX="78"
+                android:endY="78"
+                android:startColor="#0084FF"
+                android:startX="30"
+                android:startY="30"
+                android:type="linear" />
+        </aapt:attr>
+    </path>
+    <!-- Play triangle -->
+    <path
+        android:fillColor="#F8FAFC"
+        android:pathData="M46,41.5 C46,40.3 47.3,39.5 48.4,40.1 L66.6,50.1 C67.7,50.7 67.7,52.3 66.6,52.9 L48.4,62.9 C47.3,63.5 46,62.7 46,61.5 Z" />
+    <!-- Download bar beneath play mark -->
+    <path
+        android:fillColor="#F8FAFC"
+        android:pathData="M43,68.5 L65,68.5 A2,2 0 0,1 67,70.5 A2,2 0 0,1 65,72.5 L43,72.5 A2,2 0 0,1 41,70.5 A2,2 0 0,1 43,68.5 Z" />
+</vector>

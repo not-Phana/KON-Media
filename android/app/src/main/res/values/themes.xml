@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.KonMedia" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">@color/kon_primary</item>
+        <item name="colorOnPrimary">@color/kon_text</item>
+        <item name="colorSecondary">@color/kon_accent</item>
+        <item name="colorOnSecondary">@color/kon_bg</item>
+        <item name="colorError">@color/kon_danger</item>
+        <item name="android:colorBackground">@color/kon_bg</item>
+        <item name="colorSurface">@color/kon_surface</item>
+        <item name="colorSurfaceVariant">@color/kon_surface_alt</item>
+        <item name="colorOnBackground">@color/kon_text</item>
+        <item name="colorOnSurface">@color/kon_text</item>
+        <item name="colorOnSurfaceVariant">@color/kon_muted</item>
+        <item name="android:windowBackground">@color/kon_bg</item>
+        <item name="android:statusBarColor">@color/kon_bg</item>
+        <item name="android:navigationBarColor">@color/kon_surface</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+
+    <style name="Theme.KonMedia.Player" parent="Theme.KonMedia">
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:statusBarColor">@android:color/black</item>
+        <item name="android:navigationBarColor">@android:color/black</item>
+        <item name="android:windowFullscreen">true</item>
+    </style>
+</resources>

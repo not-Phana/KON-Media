@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="kon_bg">#0B0F19</color>
+    <color name="kon_surface">#131A2B</color>
+    <color name="kon_surface_alt">#1C253B</color>
+    <color name="kon_primary">#0084FF</color>
+    <color name="kon_accent">#38BDF8</color>
+    <color name="kon_success">#10B981</color>
+    <color name="kon_danger">#EF4444</color>
+    <color name="kon_text">#F8FAFC</color>
+    <color name="kon_muted">#94A3B8</color>
+</resources>
