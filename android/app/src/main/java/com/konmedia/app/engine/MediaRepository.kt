@@ -53,14 +53,47 @@ object MediaRepository {
     private val cancelledJobs: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
     private val activeHttpConnections = ConcurrentHashMap<String, HttpURLConnection>()
 
+    private const val SEARCH_CACHE_TTL_MS = 5 * 60 * 1000L
+    private const val SEARCH_CACHE_MAX = 40
+    private val searchCache = LinkedHashMap<String, Pair<Long, List<SearchResult>>>(32, 0.75f, true)
+
+    fun instantMediaInfoFromResult(item: SearchResult): MediaInfo = MediaInfo(
+        id = item.id,
+        title = item.title,
+        uploader = item.uploader,
+        durationSec = item.durationSec,
+        thumbnailUrl = item.thumbnailUrl,
+        url = item.url,
+        formats = defaultFormatOptions()
+    )
+
     suspend fun search(context: Context, query: String, limit: Int = 12): List<SearchResult> =
         withContext(Dispatchers.IO) {
             val cleanQuery = query.trim()
             if (cleanQuery.isEmpty()) return@withContext emptyList()
+            val clampedLimit = limit.coerceIn(1, 25)
+            val cacheKey = "${cleanQuery.lowercase(Locale.US)}|$clampedLimit"
 
+            // 1. Instant in-memory cache (0 ms)
+            synchronized(searchCache) {
+                val cached = searchCache[cacheKey]
+                if (cached != null && System.currentTimeMillis() - cached.first < SEARCH_CACHE_TTL_MS) {
+                    return@withContext cached.second
+                }
+            }
+
+            // 2. Fast native YouTube InnerTube HTTP search (~300–700 ms, no Python/FFmpeg startup!)
+            val fastResults = runCatching { searchInnerTube(cleanQuery, clampedLimit) }
+                .getOrDefault(emptyList())
+            if (fastResults.isNotEmpty()) {
+                putSearchCache(cacheKey, fastResults)
+                return@withContext fastResults
+            }
+
+            // 3. Fallback to on-device yt-dlp search if InnerTube is blocked/empty
             ensureReady(context)
 
-            val request = YoutubeDLRequest("ytsearch${limit.coerceIn(1, 25)}:$cleanQuery").apply {
+            val request = YoutubeDLRequest("ytsearch${clampedLimit}:$cleanQuery").apply {
                 addOption("--dump-json")
                 addOption("--flat-playlist")
                 addOption("--no-warnings")
@@ -68,7 +101,7 @@ object MediaRepository {
 
             val response = YoutubeDL.getInstance().execute(request)
             val output = response.out.orEmpty()
-            val results = ArrayList<SearchResult>(limit)
+            val results = ArrayList<SearchResult>(clampedLimit)
 
             for (rawLine in output.lineSequence()) {
                 val line = rawLine.trim()
@@ -117,8 +150,191 @@ object MediaRepository {
                 )
             }
 
+            if (results.isNotEmpty()) {
+                putSearchCache(cacheKey, results)
+            }
             results
         }
+
+    private fun putSearchCache(key: String, results: List<SearchResult>) {
+        synchronized(searchCache) {
+            searchCache[key] = System.currentTimeMillis() to results
+            while (searchCache.size > SEARCH_CACHE_MAX) {
+                val oldestKey = searchCache.keys.firstOrNull() ?: break
+                searchCache.remove(oldestKey)
+            }
+        }
+    }
+
+    private fun searchInnerTube(query: String, limit: Int): List<SearchResult> {
+        val body = JSONObject().apply {
+            put(
+                "context",
+                JSONObject().put(
+                    "client",
+                    JSONObject()
+                        .put("clientName", "WEB")
+                        .put("clientVersion", "2.20261201.00.00")
+                        .put("hl", "en")
+                        .put("gl", "US")
+                )
+            )
+            put("query", query)
+        }.toString().toByteArray(Charsets.UTF_8)
+
+        val conn = (URL("https://www.youtube.com/youtubei/v1/search?prettyPrint=false").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            connectTimeout = 5_000
+            readTimeout = 7_000
+            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+            setRequestProperty(
+                "User-Agent",
+                "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+            )
+            setRequestProperty("Accept-Language", "en-US,en;q=0.9")
+        }
+
+        val jsonText = try {
+            conn.outputStream.use { it.write(body) }
+            if (conn.responseCode !in 200..299) return emptyList()
+            conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        } finally {
+            conn.disconnect()
+        }
+
+        val root = JSONObject(jsonText)
+        val out = ArrayList<SearchResult>(limit)
+        val seenIds = HashSet<String>(limit)
+        collectVideoRenderers(root, out, seenIds, limit)
+        return out
+    }
+
+    private fun collectVideoRenderers(
+        node: Any?,
+        out: MutableList<SearchResult>,
+        seenIds: MutableSet<String>,
+        limit: Int
+    ) {
+        if (out.size >= limit || node == null) return
+        when (node) {
+            is JSONObject -> {
+                val vr = node.optJSONObject("videoRenderer")
+                if (vr != null) {
+                    val id = vr.optString("videoId").trim()
+                    if (id.isNotEmpty() && seenIds.add(id)) {
+                        val title = extractRunsText(vr.optJSONObject("title")).ifEmpty { "Untitled" }
+                        val uploader = extractRunsText(vr.optJSONObject("ownerText"))
+                            .ifEmpty { extractRunsText(vr.optJSONObject("longBylineText")) }
+                            .ifEmpty { extractRunsText(vr.optJSONObject("shortBylineText")) }
+                        val durText = vr.optJSONObject("lengthText")?.optString("simpleText")?.trim().orEmpty()
+                        val thumbs = vr.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
+                        val rawThumb = if (thumbs != null && thumbs.length() > 0) {
+                            thumbs.optJSONObject(thumbs.length() - 1)?.optString("url")?.trim().orEmpty()
+                        } else {
+                            ""
+                        }
+                        out.add(
+                            SearchResult(
+                                id = id,
+                                title = title,
+                                uploader = uploader,
+                                durationSec = parseDurationText(durText),
+                                thumbnailUrl = normalizeThumbnail(rawThumb.ifEmpty { null }, id),
+                                url = "https://www.youtube.com/watch?v=$id"
+                            )
+                        )
+                    }
+                    return
+                }
+                val keys = node.keys()
+                while (keys.hasNext() && out.size < limit) {
+                    val k = keys.next()
+                    collectVideoRenderers(node.opt(k), out, seenIds, limit)
+                }
+            }
+            is org.json.JSONArray -> {
+                for (i in 0 until node.length()) {
+                    if (out.size >= limit) break
+                    collectVideoRenderers(node.opt(i), out, seenIds, limit)
+                }
+            }
+        }
+    }
+
+    private fun extractRunsText(obj: JSONObject?): String {
+        if (obj == null) return ""
+        val runs = obj.optJSONArray("runs")
+        if (runs != null && runs.length() > 0) {
+            val sb = StringBuilder()
+            for (i in 0 until runs.length()) {
+                sb.append(runs.optJSONObject(i)?.optString("text").orEmpty())
+            }
+            val joined = sb.toString().trim()
+            if (joined.isNotEmpty()) return joined
+        }
+        return obj.optString("simpleText").trim()
+    }
+
+    private fun parseDurationText(raw: String): Long {
+        if (raw.isBlank()) return 0L
+        val parts = raw.split(":").mapNotNull { it.trim().toLongOrNull() }
+        return when (parts.size) {
+            2 -> parts[0] * 60L + parts[1]
+            3 -> parts[0] * 3600L + parts[1] * 60L + parts[2]
+            else -> 0L
+        }
+    }
+
+    private fun defaultFormatOptions(): List<FormatOption> = listOf(
+        FormatOption("best", "Best MP4", "mp4", false, BEST_MP4_SELECTOR, 0),
+        FormatOption("1080", "1080p MP4", "mp4", false, heightSelector(1080), 1080),
+        FormatOption("720", "720p MP4", "mp4", false, heightSelector(720), 720),
+        FormatOption("480", "480p MP4", "mp4", false, heightSelector(480), 480),
+        FormatOption("360", "360p MP4", "mp4", false, heightSelector(360), 360),
+        FormatOption("audio_mp3", "Audio MP3", "mp3", true, "bestaudio/best", 0),
+        FormatOption("audio_m4a", "Audio M4A", "m4a", true, "bestaudio[ext=m4a]/bestaudio/best", 0)
+    )
+
+    private fun heightSelector(h: Int): String =
+        "bestvideo[height<=${h}][vcodec^=avc1]+bestaudio[acodec^=mp4a]/" +
+            "bestvideo[height<=${h}][ext=mp4]+bestaudio[ext=m4a]/" +
+            "bestvideo[height<=${h}]+bestaudio/" +
+            "best[height<=${h}][ext=mp4]/best[height<=${h}]/best"
+
+    private fun fetchYouTubeOEmbed(url: String): MediaInfo? {
+        val ytId = extractYouTubeId(url) ?: return null
+        val encoded = java.net.URLEncoder.encode(url, "UTF-8")
+        val conn = (URL("https://www.youtube.com/oembed?url=$encoded&format=json").openConnection() as HttpURLConnection).apply {
+            connectTimeout = 3_000
+            readTimeout = 4_000
+            setRequestProperty("User-Agent", "Mozilla/5.0")
+        }
+        val text = try {
+            if (conn.responseCode !in 200..299) return null
+            conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        } finally {
+            conn.disconnect()
+        }
+        val obj = JSONObject(text)
+        val title = obj.optString("title").trim().ifEmpty { return null }
+        val uploader = obj.optString("author_name").trim()
+        val thumb = obj.optString("thumbnail_url").trim().ifEmpty { null }
+        return MediaInfo(
+            id = ytId,
+            title = title,
+            uploader = uploader,
+            durationSec = 0L,
+            thumbnailUrl = normalizeThumbnail(thumb, ytId),
+            url = url,
+            formats = defaultFormatOptions()
+        )
+    }
+
+    private fun extractYouTubeId(url: String): String? {
+        val regex = Regex("""(?:youtu\.be/|youtube\.com/(?:watch\?.*v=|shorts/|embed/|live/)|music\.youtube\.com/watch\?.*v=)([A-Za-z0-9_-]{11})""")
+        return regex.find(url)?.groupValues?.getOrNull(1)
+    }
 
     suspend fun analyze(context: Context, url: String): MediaInfo = withContext(Dispatchers.IO) {
         val cleanUrl = extractFirstUrl(url) ?: url.trim()
@@ -127,6 +343,12 @@ object MediaRepository {
         val directExt = getUrlExtension(cleanUrl)
         if (directExt != null && directExt in DIRECT_DOWNLOAD_EXTS) {
             return@withContext buildDirectMediaInfo(cleanUrl, directExt)
+        }
+
+        // Fast path for YouTube URLs (~200 ms via oEmbed instead of ~10s Python startup!)
+        val fastYt = runCatching { fetchYouTubeOEmbed(cleanUrl) }.getOrNull()
+        if (fastYt != null) {
+            return@withContext fastYt
         }
 
         ensureReady(context)
@@ -179,6 +401,7 @@ object MediaRepository {
         val request = YoutubeDLRequest(cleanUrl).apply {
             addOption("--no-playlist")
             addOption("--no-warnings")
+            addOption("--socket-timeout", "10")
             addOption("-f", selector)
         }
 

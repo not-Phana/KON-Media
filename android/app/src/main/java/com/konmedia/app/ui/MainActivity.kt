@@ -182,7 +182,7 @@ class MainActivity : AppCompatActivity() {
     private fun setupSearchTab() {
         searchAdapter = SearchResultAdapter(
             onWatch = { item -> streamNow(item.url, item.title, isAudio = false) },
-            onGet = { item -> analyzeUrl(item.url) }
+            onGet = { item -> showFormatSheet(MediaRepository.instantMediaInfoFromResult(item)) }
         )
         binding.rvSearchResults.apply {
             layoutManager = LinearLayoutManager(this@MainActivity)
