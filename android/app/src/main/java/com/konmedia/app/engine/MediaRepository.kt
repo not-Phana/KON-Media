@@ -58,6 +58,8 @@ object MediaRepository {
     private val IGNORED_EXTENSIONS = setOf("part", "ytdl", "temp", "tmp", "jpg", "jpeg", "png", "webp", "json", "description", "srt", "vtt")
     private val YOUTUBE_ID_REGEX = Regex("""^[A-Za-z0-9_-]{11}$""")
     private val SPEED_REGEX = Regex("""\bat\s+([0-9.]+\s*[KMGTP]?i?B/s)""", RegexOption.IGNORE_CASE)
+    private val PROGRESS_PCT_REGEX = Regex("""(\d+(?:\.\d+)?)%""")
+    private val ETA_REGEX = Regex("""\bETA\s+(\d+:\d+(?::\d+)?)""", RegexOption.IGNORE_CASE)
     private val UNSAFE_FILE_CHARS = Regex("""[\\/:*?"<>|\x00-\x1F]+""")
 
     private val cancelledJobs: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
@@ -540,6 +542,7 @@ object MediaRepository {
     suspend fun updateEngine(context: Context): String = withContext(Dispatchers.IO) {
         ensureReady(context)
         val status = YoutubeDL.getInstance().updateYoutubeDL(context, YoutubeDL.UpdateChannel.STABLE)
+        KonMediaApp.markEngineUpdated(context)
         when (status) {
             YoutubeDL.UpdateStatus.DONE -> "Updated"
             YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE -> "Up to date"
@@ -554,6 +557,18 @@ object MediaRepository {
         val caps = cm.getNetworkCapabilities(network) ?: return false
         return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
             caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+    }
+
+    private fun hasActiveIpv4(context: Context): Boolean {
+        return runCatching {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return@runCatching true
+            val network = cm.activeNetwork ?: return@runCatching true
+            val props = cm.getLinkProperties(network) ?: return@runCatching true
+            props.linkAddresses.any { addr ->
+                addr.address is java.net.Inet4Address && !addr.address.isLoopbackAddress
+            }
+        }.getOrDefault(true)
     }
 
     fun friendlyError(t: Throwable): String {
@@ -580,7 +595,9 @@ object MediaRepository {
             "geo" in lower && "restrict" in lower || "not available in your country" in lower ->
                 "Region restricted"
             "members-only" in lower || "sign in" in lower || "login" in lower || "cookies" in lower || "403" in lower ->
-                "Access restricted"
+                "Blocked (403) — update engine"
+            "requested format is not available" in lower || "no video formats" in lower ->
+                "Format unavailable — retry"
             "404" in lower ->
                 "Link not found"
             "http error 429" in lower || "too many requests" in lower ->
@@ -620,24 +637,97 @@ object MediaRepository {
         tmpDir: File,
         onProgress: (DownloadJob) -> Unit
     ): File? {
+        onProgress(
+            job.copy(
+                status = DownloadStatus.DOWNLOADING,
+                progress = 0f,
+                speedText = "Starting engine…",
+                etaText = "",
+                error = null
+            )
+        )
         ensureReady(context)
         if (isCancelled(job.id)) return null
 
+        val useIpv4 = hasActiveIpv4(context)
+        var lastError: Throwable? = null
+
+        for (attempt in 0..1) {
+            if (isCancelled(job.id)) return null
+            if (attempt == 1) {
+                onProgress(
+                    job.copy(
+                        status = DownloadStatus.DOWNLOADING,
+                        progress = 0f,
+                        speedText = "Updating engine…",
+                        etaText = "",
+                        error = null
+                    )
+                )
+                KonMediaApp.updateEngineIfStale(context, force = true)
+                if (isCancelled(job.id)) return null
+                tmpDir.listFiles()?.forEach { runCatching { it.deleteRecursively() } }
+            }
+
+            try {
+                return runYoutubeDlOnce(job, tmpDir, useIpv4, useFallbackFormat = attempt == 1, onProgress)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                if (isCancelled(job.id) || t is YoutubeDL.CanceledException) throw t
+                lastError = t
+                val lower = t.message.orEmpty().lowercase(Locale.US)
+                val retryable = attempt == 0 && (
+                    "403" in lower ||
+                        "sign in" in lower ||
+                        "n challenge" in lower ||
+                        "nsig" in lower ||
+                        "no video formats" in lower ||
+                        "requested format" in lower ||
+                        "unable to extract" in lower ||
+                        "downloaded file is empty" in lower
+                    )
+                if (!retryable) throw t
+            }
+        }
+
+        throw lastError ?: IllegalStateException("Download failed")
+    }
+
+    private fun runYoutubeDlOnce(
+        job: DownloadJob,
+        tmpDir: File,
+        useIpv4: Boolean,
+        useFallbackFormat: Boolean,
+        onProgress: (DownloadJob) -> Unit
+    ): File? {
+        val formatSelector = if (useFallbackFormat && !job.format.isAudio) {
+            "best[ext=mp4]/bestvideo+bestaudio/best"
+        } else {
+            job.format.formatSelector
+        }
+
         val request = YoutubeDLRequest(job.url).apply {
             addOption("-o", File(tmpDir, "%(title).100B [%(id)s].%(ext)s").absolutePath)
-            addOption("-f", job.format.formatSelector)
+            addOption("-f", formatSelector)
             addOption("--no-playlist")
             addOption("--no-warnings")
             addOption("--no-mtime")
             addOption("--no-check-formats")
-            // Speed flags: bypass single-stream throttling + 8x parallel fragments + 1 MiB buffer
-            addOption("--concurrent-fragments", "8")
-            addOption("--http-chunk-size", "10M")
-            addOption("--buffer-size", "1024K")
-            addOption("--socket-timeout", "15")
-            addOption("--retries", "5")
-            addOption("--fragment-retries", "5")
-            addOption("--file-access-retries", "5")
+            // Ensure real-time line-by-line progress callbacks (never stuck at 0%)
+            addOption("--newline")
+            addOption("--progress")
+            // Fast & resilient mobile settings (no huge 1M buffer stall, fail fast on bad sockets)
+            addOption("--concurrent-fragments", "4")
+            addOption("--socket-timeout", "12")
+            addOption("--retries", "2")
+            addOption("--fragment-retries", "2")
+            addOption("--extractor-retries", "2")
+            addOption("--remote-components", "ejs:github")
+            if (useIpv4) {
+                // Avoid broken IPv6 routes on Wi-Fi that hang at 0%
+                addOption("--force-ipv4")
+            }
             if (job.format.isAudio) {
                 addOption("-x")
                 addOption("--audio-format", job.format.ext.lowercase(Locale.US))
@@ -647,30 +737,65 @@ object MediaRepository {
             }
         }
 
+        onProgress(
+            job.copy(
+                status = DownloadStatus.DOWNLOADING,
+                progress = 0f,
+                speedText = "Connecting…",
+                etaText = "",
+                error = null
+            )
+        )
+
         var lastEmitMs = 0L
         var lastStatus = DownloadStatus.DOWNLOADING
-        var lastSpeed = ""
+        var lastSpeed = "Connecting…"
+        var lastEta = ""
         var lastPercent = 0f
 
         YoutubeDL.getInstance().execute(request, job.id) { progress, etaInSeconds, line ->
-            val text = line.orEmpty()
+            val text = line.orEmpty().trim()
+            val lower = text.lowercase(Locale.US)
             val merging = isMergingLine(text)
             val status = if (merging) DownloadStatus.MERGING else DownloadStatus.DOWNLOADING
 
             val speedMatch = SPEED_REGEX.find(text)
             if (speedMatch != null) {
                 lastSpeed = speedMatch.groupValues[1].replace(" ", "")
+            } else if (lastPercent <= 0f && text.isNotEmpty()) {
+                lastSpeed = when {
+                    "extracting" in lower || "downloading webpage" in lower -> "Extracting…"
+                    "downloading player" in lower || "solving" in lower -> "Preparing…"
+                    "downloading m3u8" in lower || "downloading api" in lower -> "Loading streams…"
+                    "retrying" in lower || "got error" in lower -> "Retrying…"
+                    "destination:" in lower -> "Starting…"
+                    else -> lastSpeed
+                }
+            }
+
+            val parsedPct = if (text.contains("[download]", ignoreCase = true)) {
+                PROGRESS_PCT_REGEX.find(text)?.groupValues?.getOrNull(1)?.toFloatOrNull()
+            } else {
+                null
             }
 
             val pct = when {
                 merging -> maxOf(lastPercent, 98f)
-                progress >= 0f -> progress.coerceIn(0f, 99f)
+                progress >= 0f -> maxOf(lastPercent, progress.coerceIn(0f, 99f))
+                parsedPct != null -> maxOf(lastPercent, parsedPct.coerceIn(0f, 99f))
                 else -> lastPercent
             }
             lastPercent = pct
 
+            val etaText = when {
+                merging -> ""
+                etaInSeconds > 0L -> formatEta(etaInSeconds)
+                else -> ETA_REGEX.find(text)?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() } ?: lastEta
+            }
+            lastEta = etaText
+
             val now = System.currentTimeMillis()
-            if (status != lastStatus || now - lastEmitMs >= 200L || pct >= 99f) {
+            if (status != lastStatus || now - lastEmitMs >= 180L || pct >= 99f) {
                 lastEmitMs = now
                 lastStatus = status
                 onProgress(
@@ -678,7 +803,7 @@ object MediaRepository {
                         status = status,
                         progress = pct,
                         speedText = if (merging) "" else lastSpeed,
-                        etaText = if (merging) "" else formatEta(etaInSeconds),
+                        etaText = etaText,
                         error = null
                     )
                 )

@@ -129,17 +129,25 @@ class DownloadJobAdapter(
             }
 
             DownloadStatus.DOWNLOADING -> {
-                b.tvJobStatus.text = "Downloading"
-                b.tvJobStatus.setTextColor(COLOR_ACCENT)
-                b.progressJob.isIndeterminate = false
-                b.progressJob.setProgressCompat(pct, true)
-                b.progressJob.setIndicatorColor(COLOR_PRIMARY)
-                val stats = buildList {
-                    add("$pct%")
-                    if (job.speedText.isNotBlank()) add(job.speedText)
-                    if (job.etaText.isNotBlank()) add(job.etaText)
-                }.joinToString(" · ")
-                b.tvJobStats.text = stats
+                if (pct == 0) {
+                    b.tvJobStatus.text = job.speedText.ifBlank { "Starting…" }
+                    b.tvJobStatus.setTextColor(COLOR_MUTED)
+                    if (!b.progressJob.isIndeterminate) b.progressJob.isIndeterminate = true
+                    b.progressJob.setIndicatorColor(COLOR_PRIMARY)
+                    b.tvJobStats.text = ""
+                } else {
+                    b.tvJobStatus.text = "Downloading"
+                    b.tvJobStatus.setTextColor(COLOR_PRIMARY)
+                    if (b.progressJob.isIndeterminate) b.progressJob.isIndeterminate = false
+                    b.progressJob.setProgressCompat(pct, true)
+                    b.progressJob.setIndicatorColor(COLOR_PRIMARY)
+                    val stats = buildList {
+                        add("$pct%")
+                        if (job.speedText.isNotBlank() && !job.speedText.endsWith("…")) add(job.speedText)
+                        if (job.etaText.isNotBlank()) add(job.etaText)
+                    }.joinToString(" · ")
+                    b.tvJobStats.text = stats
+                }
                 showActions(b, cancel = true, retry = false, watch = false, dismiss = false)
             }
 
