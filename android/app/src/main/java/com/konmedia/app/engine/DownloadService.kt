@@ -98,15 +98,22 @@ class DownloadService : Service() {
                     while (true) {
                         val next = claimNextQueuedJob() ?: break
 
+                        var lastNotifyMs = 0L
+                        var lastNotifyStatus: DownloadStatus? = null
                         val finalState = MediaRepository.download(applicationContext, next) { progressJob ->
                             updateJob(progressJob)
                             if (progressJob.status == DownloadStatus.DOWNLOADING ||
                                 progressJob.status == DownloadStatus.MERGING
                             ) {
-                                notificationManager.notify(
-                                    NOTIFICATION_ID_PROGRESS,
-                                    buildProgressNotification(progressJob)
-                                )
+                                val now = System.currentTimeMillis()
+                                if (progressJob.status != lastNotifyStatus || now - lastNotifyMs >= 500L) {
+                                    lastNotifyMs = now
+                                    lastNotifyStatus = progressJob.status
+                                    notificationManager.notify(
+                                        NOTIFICATION_ID_PROGRESS,
+                                        buildProgressNotification(progressJob)
+                                    )
+                                }
                             }
                         }
 

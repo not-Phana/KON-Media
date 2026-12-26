@@ -759,11 +759,11 @@ object MediaRepository {
                 lastSpeed = speedMatch.groupValues[1].replace(" ", "")
             } else if (lastPercent <= 0f && text.isNotEmpty()) {
                 lastSpeed = when {
-                    "extracting" in lower || "downloading webpage" in lower -> "Extracting…"
-                    "downloading player" in lower || "solving" in lower -> "Preparing…"
-                    "downloading m3u8" in lower || "downloading api" in lower -> "Loading streams…"
-                    "retrying" in lower || "got error" in lower -> "Retrying…"
-                    "destination:" in lower -> "Starting…"
+                    "extracting" in lower || "downloading webpage" in lower -> "Finding video…"
+                    "downloading player" in lower || "solving" in lower -> "Preparing stream…"
+                    "downloading m3u8" in lower || "downloading api" in lower -> "Loading quality…"
+                    "retrying" in lower || "got error" in lower -> "Retrying fast…"
+                    "destination:" in lower -> "Starting download…"
                     else -> lastSpeed
                 }
             }
@@ -776,8 +776,8 @@ object MediaRepository {
 
             val pct = when {
                 merging -> maxOf(lastPercent, 98f)
-                progress >= 0f -> maxOf(lastPercent, progress.coerceIn(0f, 99f))
-                parsedPct != null -> maxOf(lastPercent, parsedPct.coerceIn(0f, 99f))
+                progress >= 0f -> maxOf(lastPercent, progress.coerceIn(0f, 99.5f))
+                parsedPct != null -> maxOf(lastPercent, parsedPct.coerceIn(0f, 99.5f))
                 else -> lastPercent
             }
             lastPercent = pct
@@ -790,7 +790,7 @@ object MediaRepository {
             lastEta = etaText
 
             val now = System.currentTimeMillis()
-            if (status != lastStatus || now - lastEmitMs >= 180L || pct >= 99f) {
+            if (status != lastStatus || now - lastEmitMs >= 90L || pct >= 99f) {
                 lastEmitMs = now
                 lastStatus = status
                 onProgress(
@@ -929,7 +929,7 @@ object MediaRepository {
 
                                 val now = System.currentTimeMillis()
                                 val prev = lastEmitMs.get()
-                                if (now - prev >= 180L && lastEmitMs.compareAndSet(prev, now)) {
+                                if (now - prev >= 90L && lastEmitMs.compareAndSet(prev, now)) {
                                     val elapsedSec = ((now - startMs) / 1000.0).coerceAtLeast(0.1)
                                     val bps = (done / elapsedSec).toLong()
                                     val pct = ((done * 100.0) / totalBytes).toFloat().coerceIn(0f, 99f)
@@ -988,7 +988,7 @@ object MediaRepository {
                         downloaded += read
 
                         val now = System.currentTimeMillis()
-                        if (now - lastEmitMs >= 180L) {
+                        if (now - lastEmitMs >= 90L) {
                             lastEmitMs = now
                             val elapsedSec = ((now - startMs) / 1000.0).coerceAtLeast(0.1)
                             val bps = (downloaded / elapsedSec).toLong()
