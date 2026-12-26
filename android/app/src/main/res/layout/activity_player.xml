@@ -12,9 +12,9 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         app:resize_mode="fit"
-        app:show_buffering="when_playing"
+        app:show_buffering="never"
         app:surface_type="surface_view"
-        app:use_controller="true" />
+        app:use_controller="false" />
 
     <!-- Minimal audio artwork placeholder -->
     <LinearLayout
@@ -27,65 +27,508 @@
         android:visibility="gone">
 
         <com.google.android.material.card.MaterialCardView
-            android:layout_width="112dp"
-            android:layout_height="112dp"
-            app:cardBackgroundColor="#131316"
-            app:cardCornerRadius="16dp"
+            android:layout_width="116dp"
+            android:layout_height="116dp"
+            app:cardBackgroundColor="#111117"
+            app:cardCornerRadius="22dp"
             app:cardElevation="0dp"
-            app:strokeColor="#232329"
+            app:strokeColor="#272733"
             app:strokeWidth="1dp">
 
             <ImageView
-                android:layout_width="44dp"
-                android:layout_height="44dp"
+                android:layout_width="46dp"
+                android:layout_height="46dp"
                 android:layout_gravity="center"
                 android:contentDescription="@null"
                 android:src="@drawable/ic_kon_audio"
-                app:tint="#A1A1AA" />
+                app:tint="#FF3B30" />
         </com.google.android.material.card.MaterialCardView>
     </LinearLayout>
 
-    <!-- Quiet top overlay synced with controller -->
-    <LinearLayout
-        android:id="@+id/playerTopOverlay"
+    <!-- Full-screen gesture capture surface (under controls, above video) -->
+    <View
+        android:id="@+id/gestureOverlay"
         android:layout_width="match_parent"
-        android:layout_height="60dp"
-        android:background="#99000000"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingHorizontal="8dp">
+        android:layout_height="match_parent"
+        android:clickable="true"
+        android:focusable="true" />
 
-        <ImageButton
-            android:id="@+id/btnPlayerBack"
-            android:layout_width="44dp"
-            android:layout_height="44dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="Back"
-            android:padding="11dp"
-            android:src="@drawable/ic_kon_back"
-            app:tint="#F4F4F5" />
+    <!-- Double-tap rewind / forward feedback indicators -->
+    <LinearLayout
+        android:id="@+id/hudDoubleTapLeft"
+        android:layout_width="96dp"
+        android:layout_height="96dp"
+        android:layout_gravity="start|center_vertical"
+        android:layout_marginStart="36dp"
+        android:background="@drawable/bg_kon_player_pill"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <ImageView
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:contentDescription="@null"
+            android:src="@drawable/ic_kon_replay_10" />
 
         <TextView
-            android:id="@+id/tvPlayerTitle"
-            android:layout_width="0dp"
+            android:id="@+id/tvDoubleTapLeft"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginHorizontal="6dp"
-            android:layout_weight="1"
-            android:ellipsize="end"
+            android:layout_marginTop="2dp"
             android:fontFamily="sans-serif-medium"
-            android:maxLines="1"
-            android:text="Playing"
-            android:textColor="#F4F4F5"
-            android:textSize="15sp" />
+            android:fontFeatureSettings="tnum"
+            android:text="-10s"
+            android:textColor="#FAFAFA"
+            android:textSize="12sp" />
+    </LinearLayout>
 
-        <ImageButton
-            android:id="@+id/btnPlayerRotate"
-            android:layout_width="44dp"
-            android:layout_height="44dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="Rotate"
-            android:padding="11dp"
-            android:src="@drawable/ic_kon_rotate"
-            app:tint="#F4F4F5" />
+    <LinearLayout
+        android:id="@+id/hudDoubleTapRight"
+        android:layout_width="96dp"
+        android:layout_height="96dp"
+        android:layout_gravity="end|center_vertical"
+        android:layout_marginEnd="36dp"
+        android:background="@drawable/bg_kon_player_pill"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <ImageView
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:contentDescription="@null"
+            android:src="@drawable/ic_kon_forward_10" />
+
+        <TextView
+            android:id="@+id/tvDoubleTapRight"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:fontFamily="sans-serif-medium"
+            android:fontFeatureSettings="tnum"
+            android:text="+10s"
+            android:textColor="#FAFAFA"
+            android:textSize="12sp" />
+    </LinearLayout>
+
+    <!-- Long-press 2x speed pill -->
+    <TextView
+        android:id="@+id/hudSpeedBoost"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|center_horizontal"
+        android:layout_marginTop="56dp"
+        android:background="@drawable/bg_kon_player_pill"
+        android:fontFamily="sans-serif-medium"
+        android:fontFeatureSettings="tnum"
+        android:paddingHorizontal="16dp"
+        android:paddingVertical="7dp"
+        android:text="2× speed"
+        android:textColor="#FAFAFA"
+        android:textSize="12.5sp"
+        android:visibility="gone" />
+
+    <!-- Volume / Brightness swipe HUD pill -->
+    <LinearLayout
+        android:id="@+id/hudAdjust"
+        android:layout_width="172dp"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:background="@drawable/bg_kon_player_pill"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="16dp"
+        android:paddingVertical="12dp"
+        android:visibility="gone">
+
+        <ImageView
+            android:id="@+id/ivHudAdjust"
+            android:layout_width="20dp"
+            android:layout_height="20dp"
+            android:contentDescription="@null"
+            android:src="@drawable/ic_kon_volume" />
+
+        <ProgressBar
+            android:id="@+id/pbHudAdjust"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="0dp"
+            android:layout_height="4dp"
+            android:layout_marginHorizontal="10dp"
+            android:layout_weight="1"
+            android:max="100"
+            android:progress="50"
+            android:progressBackgroundTint="#40FFFFFF"
+            android:progressTint="#FF3B30" />
+
+        <TextView
+            android:id="@+id/tvHudAdjust"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="sans-serif-medium"
+            android:fontFeatureSettings="tnum"
+            android:text="50%"
+            android:textColor="#FAFAFA"
+            android:textSize="12sp" />
+    </LinearLayout>
+
+    <!-- Horizontal swipe seek preview HUD -->
+    <LinearLayout
+        android:id="@+id/hudSeek"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:background="@drawable/bg_kon_player_pill"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:paddingHorizontal="20dp"
+        android:paddingVertical="12dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/tvHudSeekTime"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="sans-serif-medium"
+            android:fontFeatureSettings="tnum"
+            android:text="00:00"
+            android:textColor="#FAFAFA"
+            android:textSize="18sp" />
+
+        <TextView
+            android:id="@+id/tvHudSeekDelta"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:fontFamily="sans-serif"
+            android:fontFeatureSettings="tnum"
+            android:text="+0s"
+            android:textColor="#FF3B30"
+            android:textSize="12sp" />
+    </LinearLayout>
+
+    <!-- Buffering spinner -->
+    <ProgressBar
+        android:id="@+id/pbBuffering"
+        android:layout_width="46dp"
+        android:layout_height="46dp"
+        android:layout_gravity="center"
+        android:indeterminateTint="#FAFAFA"
+        android:visibility="gone" />
+
+    <!-- Main Custom Controls Container -->
+    <FrameLayout
+        android:id="@+id/controlsContainer"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent">
+
+        <!-- Top Bar -->
+        <LinearLayout
+            android:id="@+id/playerTopOverlay"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top"
+            android:background="@drawable/bg_kon_player_scrim_top"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="10dp"
+            android:paddingTop="12dp"
+            android:paddingBottom="24dp">
+
+            <ImageButton
+                android:id="@+id/btnPlayerBack"
+                android:layout_width="42dp"
+                android:layout_height="42dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="Back"
+                android:padding="10dp"
+                android:src="@drawable/ic_kon_back"
+                app:tint="#FAFAFA" />
+
+            <TextView
+                android:id="@+id/tvPlayerTitle"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginHorizontal="6dp"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:fontFamily="sans-serif-medium"
+                android:maxLines="1"
+                android:text="Playing"
+                android:textColor="#FAFAFA"
+                android:textSize="15sp" />
+
+            <TextView
+                android:id="@+id/btnSpeed"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:layout_marginEnd="4dp"
+                android:background="@drawable/bg_kon_player_pill"
+                android:clickable="true"
+                android:focusable="true"
+                android:fontFamily="sans-serif-medium"
+                android:fontFeatureSettings="tnum"
+                android:gravity="center"
+                android:paddingHorizontal="10dp"
+                android:text="1×"
+                android:textColor="#FAFAFA"
+                android:textSize="12sp" />
+
+            <ImageButton
+                android:id="@+id/btnAspect"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="Aspect ratio"
+                android:padding="10dp"
+                android:src="@drawable/ic_kon_aspect"
+                app:tint="#FAFAFA" />
+
+            <ImageButton
+                android:id="@+id/btnPip"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="Picture in picture"
+                android:padding="10dp"
+                android:src="@drawable/ic_kon_pip"
+                app:tint="#FAFAFA" />
+
+            <ImageButton
+                android:id="@+id/btnLock"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="Lock controls"
+                android:padding="10dp"
+                android:src="@drawable/ic_kon_lock"
+                app:tint="#FAFAFA" />
+        </LinearLayout>
+
+        <!-- Center Transport Controls -->
+        <LinearLayout
+            android:id="@+id/centerControls"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:gravity="center"
+            android:orientation="horizontal">
+
+            <ImageButton
+                android:id="@+id/btnRewind10"
+                android:layout_width="54dp"
+                android:layout_height="54dp"
+                android:background="@drawable/bg_kon_player_pill"
+                android:contentDescription="Rewind 10 seconds"
+                android:padding="14dp"
+                android:src="@drawable/ic_kon_replay_10" />
+
+            <ImageButton
+                android:id="@+id/btnPlayPause"
+                android:layout_width="70dp"
+                android:layout_height="70dp"
+                android:layout_marginHorizontal="28dp"
+                android:background="@drawable/bg_kon_player_pill"
+                android:contentDescription="Play or pause"
+                android:padding="18dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_kon_pause" />
+
+            <ImageButton
+                android:id="@+id/btnForward10"
+                android:layout_width="54dp"
+                android:layout_height="54dp"
+                android:background="@drawable/bg_kon_player_pill"
+                android:contentDescription="Forward 10 seconds"
+                android:padding="14dp"
+                android:src="@drawable/ic_kon_forward_10" />
+        </LinearLayout>
+
+        <!-- Bottom Bar -->
+        <LinearLayout
+            android:id="@+id/playerBottomOverlay"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom"
+            android:background="@drawable/bg_kon_player_scrim_bottom"
+            android:orientation="vertical"
+            android:paddingHorizontal="14dp"
+            android:paddingTop="28dp"
+            android:paddingBottom="16dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/tvPosition"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="sans-serif-medium"
+                    android:fontFeatureSettings="tnum"
+                    android:text="00:00"
+                    android:textColor="#FAFAFA"
+                    android:textSize="12sp" />
+
+                <SeekBar
+                    android:id="@+id/seekBar"
+                    android:layout_width="0dp"
+                    android:layout_height="32dp"
+                    android:layout_marginHorizontal="8dp"
+                    android:layout_weight="1"
+                    android:max="1000"
+                    android:paddingStart="6dp"
+                    android:paddingEnd="6dp"
+                    android:progressDrawable="@drawable/bg_kon_seekbar_progress"
+                    android:splitTrack="false"
+                    android:thumb="@drawable/bg_kon_seekbar_thumb" />
+
+                <TextView
+                    android:id="@+id/tvDuration"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="sans-serif"
+                    android:fontFeatureSettings="tnum"
+                    android:text="00:00"
+                    android:textColor="#B4B4BF"
+                    android:textSize="12sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="40dp"
+                android:layout_marginTop="2dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/tvResizeBadge"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="sans-serif"
+                    android:text="Fit"
+                    android:textColor="#A1A1AA"
+                    android:textSize="12sp" />
+
+                <Space
+                    android:layout_width="0dp"
+                    android:layout_height="1dp"
+                    android:layout_weight="1" />
+
+                <ImageButton
+                    android:id="@+id/btnMute"
+                    android:layout_width="40dp"
+                    android:layout_height="40dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="Mute"
+                    android:padding="10dp"
+                    android:src="@drawable/ic_kon_volume"
+                    app:tint="#FAFAFA" />
+
+                <ImageButton
+                    android:id="@+id/btnLoop"
+                    android:layout_width="40dp"
+                    android:layout_height="40dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="Loop"
+                    android:padding="10dp"
+                    android:src="@drawable/ic_kon_loop"
+                    app:tint="#A1A1AA" />
+
+                <ImageButton
+                    android:id="@+id/btnShareMedia"
+                    android:layout_width="40dp"
+                    android:layout_height="40dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="Share"
+                    android:padding="10dp"
+                    android:src="@drawable/ic_kon_share"
+                    app:tint="#FAFAFA" />
+
+                <ImageButton
+                    android:id="@+id/btnPlayerRotate"
+                    android:layout_width="40dp"
+                    android:layout_height="40dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="Rotate"
+                    android:padding="10dp"
+                    android:src="@drawable/ic_kon_rotate"
+                    app:tint="#FAFAFA" />
+            </LinearLayout>
+        </LinearLayout>
+    </FrameLayout>
+
+    <!-- Floating Unlock pill shown when screen is locked -->
+    <LinearLayout
+        android:id="@+id/unlockOverlay"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|center_horizontal"
+        android:layout_marginBottom="32dp"
+        android:background="@drawable/bg_kon_player_pill"
+        android:clickable="true"
+        android:focusable="true"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="18dp"
+        android:paddingVertical="10dp"
+        android:visibility="gone">
+
+        <ImageView
+            android:layout_width="18dp"
+            android:layout_height="18dp"
+            android:contentDescription="@null"
+            android:src="@drawable/ic_kon_unlock" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:fontFamily="sans-serif-medium"
+            android:text="Unlock"
+            android:textColor="#FAFAFA"
+            android:textSize="13sp" />
+    </LinearLayout>
+
+    <!-- Playback error overlay with Retry -->
+    <LinearLayout
+        android:id="@+id/errorOverlay"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:background="@drawable/bg_kon_section"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:paddingHorizontal="24dp"
+        android:paddingVertical="20dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/tvErrorMessage"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="sans-serif-medium"
+            android:gravity="center"
+            android:text="Playback error"
+            android:textColor="#FAFAFA"
+            android:textSize="14sp" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnRetryPlayback"
+            style="@style/Widget.Material3.Button"
+            android:layout_width="wrap_content"
+            android:layout_height="38dp"
+            android:layout_marginTop="12dp"
+            android:fontFamily="sans-serif-medium"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:text="Retry"
+            android:textAllCaps="false"
+            android:textColor="#050507"
+            android:textSize="13sp"
+            app:backgroundTint="#FAFAFA"
+            app:cornerRadius="19dp" />
     </LinearLayout>
 </FrameLayout>
