@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.View
@@ -27,6 +28,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.konmedia.app.KonMediaApp
 import com.konmedia.app.R
 import com.konmedia.app.databinding.ActivityMainBinding
+import com.konmedia.app.databinding.SheetAboutBinding
 import com.konmedia.app.databinding.SheetFormatPickerBinding
 import com.konmedia.app.databinding.SheetSettingsBinding
 import com.konmedia.app.engine.AppPrefs
@@ -662,7 +664,52 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        val (verName, verCode) = getAppVersionInfo()
+        sheetBinding.tvSettingsAboutMeta.text = "Made by PK Intelligence · v$verName"
+        sheetBinding.rowAboutApp.setOnClickListener {
+            dialog.dismiss()
+            showAboutSheet()
+        }
+
         dialog.show()
+    }
+
+    private fun showAboutSheet() {
+        val dialog = BottomSheetDialog(this)
+        val aboutBinding = SheetAboutBinding.inflate(layoutInflater)
+        dialog.setContentView(aboutBinding.root)
+        clearBottomSheetBackground(dialog)
+
+        val (verName, verCode) = getAppVersionInfo()
+        aboutBinding.tvAboutVersion.text = "Version $verName ($verCode)"
+
+        val engineVer = KonMediaApp.getEngineVersion(this)
+        aboutBinding.tvAboutEngine.text = if (!engineVer.isNullOrBlank()) {
+            "yt-dlp $engineVer · FFmpeg"
+        } else {
+            "yt-dlp · FFmpeg · QuickJS"
+        }
+
+        aboutBinding.rowAboutSource.setOnClickListener {
+            runCatching {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/not-Phana/KON-Media")))
+            }
+        }
+
+        dialog.show()
+    }
+
+    private fun getAppVersionInfo(): Pair<String, Long> {
+        return runCatching {
+            val info = packageManager.getPackageInfo(packageName, 0)
+            val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                info.longVersionCode
+            } else {
+                @Suppress("DEPRECATION")
+                info.versionCode.toLong()
+            }
+            (info.versionName ?: "1.0.0") to code
+        }.getOrDefault("1.7.0" to 8L)
     }
 
     private fun clearBottomSheetBackground(dialog: BottomSheetDialog) {
