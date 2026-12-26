@@ -133,7 +133,16 @@ class KonMediaApp : Application() {
                 val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 val beforeVer = getEngineVersion(appCtx)
 
-                // Attempt 1: Built-in updater
+                // Attempt 1: Direct release redirect (instant, zero api.github.com 403 rate-limit wait on Wi-Fi/cellular)
+                val directResult = runCatching {
+                    downloadLatestYtdlpDirect(appCtx, beforeVer, force)
+                }
+                if (directResult.isSuccess) {
+                    prefs.edit().putLong(KEY_LAST_UPDATE_MS, System.currentTimeMillis()).apply()
+                    return directResult.getOrThrow()
+                }
+
+                // Attempt 2: Built-in YoutubeDLUpdater fallback
                 val builtInResult = runCatching {
                     YoutubeDL.getInstance().updateYoutubeDL(appCtx, YoutubeDL.UpdateChannel.STABLE)
                 }.getOrNull()
@@ -143,15 +152,12 @@ class KonMediaApp : Application() {
                     val afterVer = getEngineVersion(appCtx)
                     return if (!afterVer.isNullOrBlank()) "Updated · $afterVer" else "Updated"
                 }
-                if (builtInResult == YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE && !force) {
+                if (builtInResult == YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE) {
                     prefs.edit().putLong(KEY_LAST_UPDATE_MS, System.currentTimeMillis()).apply()
                     return if (!beforeVer.isNullOrBlank()) "Up to date · $beforeVer" else "Up to date"
                 }
 
-                // Attempt 2: Direct release download (bypasses api.github.com 403 rate limits on cellular/Wi-Fi NAT)
-                val directResult = downloadLatestYtdlpDirect(appCtx, beforeVer, force)
-                prefs.edit().putLong(KEY_LAST_UPDATE_MS, System.currentTimeMillis()).apply()
-                return directResult
+                throw directResult.exceptionOrNull() ?: IllegalStateException("Engine update failed")
             }
         }
 
@@ -165,10 +171,12 @@ class KonMediaApp : Application() {
             try {
                 while (true) {
                     val nextConn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
-                        connectTimeout = 10_000
-                        readTimeout = 30_000
+                        connectTimeout = 8_000
+                        readTimeout = 20_000
                         instanceFollowRedirects = false
-                        setRequestProperty("User-Agent", "KON-Media-Android/1.5")
+                        useCaches = false
+                        setRequestProperty("User-Agent", "KON-Media-Android/1.8")
+                        setRequestProperty("Cache-Control", "no-cache")
                     }
                     conn = nextConn
                     val code = nextConn.responseCode
@@ -190,7 +198,8 @@ class KonMediaApp : Application() {
                     break
                 }
 
-                if (!force && !resolvedTag.isNullOrBlank() && resolvedTag == currentVersion) {
+                // If GitHub already resolved the exact same tag as installed, skip re-downloading the binary
+                if (!resolvedTag.isNullOrBlank() && resolvedTag == currentVersion) {
                     return "Up to date · $resolvedTag"
                 }
 

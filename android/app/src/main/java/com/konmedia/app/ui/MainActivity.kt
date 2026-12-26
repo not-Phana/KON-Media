@@ -32,6 +32,8 @@ import com.konmedia.app.databinding.SheetAboutBinding
 import com.konmedia.app.databinding.SheetFormatPickerBinding
 import com.konmedia.app.databinding.SheetSettingsBinding
 import com.konmedia.app.engine.AppPrefs
+import com.konmedia.app.engine.AppUpdateInfo
+import com.konmedia.app.engine.AppUpdater
 import com.konmedia.app.engine.DownloadJob
 import com.konmedia.app.engine.DownloadService
 import com.konmedia.app.engine.FormatOption
@@ -42,8 +44,10 @@ import com.konmedia.app.engine.MediaInfo
 import com.konmedia.app.engine.MediaRepository
 import com.konmedia.app.engine.extractFirstUrl
 import com.konmedia.app.engine.formatDuration
+import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class MainActivity : AppCompatActivity() {
@@ -58,6 +62,13 @@ class MainActivity : AppCompatActivity() {
     private var libraryFilter: String = "all"
     private var activeTask: Job? = null
     private var pendingDownloadAfterPermission: (() -> Unit)? = null
+    private var availableAppUpdate: AppUpdateInfo? = null
+    private var downloadedUpdateApk: File? = null
+    private var pendingInstallAfterSettings: Boolean = false
+    private var isAppUpdateBusy: Boolean = false
+    private var appUpdateProgressPct: Int = 0
+    private var appUpdateStatusLine: String? = null
+    private var activeSettingsBinding: SheetSettingsBinding? = null
 
     private val colorPrimary = Color.parseColor("#F4F4F5")
     private val colorOnPrimary = Color.parseColor("#0B0B0D")
@@ -104,6 +115,24 @@ class MainActivity : AppCompatActivity() {
 
         if (savedInstanceState == null) {
             handleIncomingIntent(intent)
+        }
+
+        checkForAppUpdateSilently()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (pendingInstallAfterSettings) {
+            val apk = downloadedUpdateApk
+            val canInstall = Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+                packageManager.canRequestPackageInstalls()
+            if (canInstall && apk != null && apk.exists()) {
+                pendingInstallAfterSettings = false
+                runCatching { AppUpdater.installApk(this, apk) }
+                    .onFailure { err ->
+                        Toast.makeText(this, err.message ?: "Install failed", Toast.LENGTH_SHORT).show()
+                    }
+            }
         }
     }
 
@@ -645,9 +674,21 @@ class MainActivity : AppCompatActivity() {
         val installedVer = KonMediaApp.getEngineVersion(this)
         sheetBinding.tvUpdateStatus.text = if (!installedVer.isNullOrBlank()) "Engine · $installedVer" else "Engine"
 
+        activeSettingsBinding = sheetBinding
+        dialog.setOnDismissListener {
+            if (activeSettingsBinding === sheetBinding) {
+                activeSettingsBinding = null
+            }
+        }
+        refreshSettingsAppUpdateUi()
+
+        sheetBinding.btnUpdateApp.setOnClickListener {
+            handleAppUpdateButtonClick()
+        }
+
         sheetBinding.btnUpdateEngine.setOnClickListener {
             sheetBinding.btnUpdateEngine.isEnabled = false
-            sheetBinding.tvUpdateStatus.text = "Updating…"
+            sheetBinding.tvUpdateStatus.text = "Checking…"
             sheetBinding.tvUpdateStatus.setTextColor(colorAccent)
 
             lifecycleScope.launch {
@@ -664,7 +705,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        val (verName, verCode) = getAppVersionInfo()
+        val (verName, _) = getAppVersionInfo()
         sheetBinding.tvSettingsAboutMeta.text = "Made by PK Intelligence · v$verName"
         sheetBinding.rowAboutApp.setOnClickListener {
             dialog.dismiss()
@@ -672,6 +713,170 @@ class MainActivity : AppCompatActivity() {
         }
 
         dialog.show()
+    }
+
+    private fun checkForAppUpdateSilently() {
+        lifecycleScope.launch {
+            delay(2_500L)
+            runCatching {
+                val info = AppUpdater.checkForUpdate(this@MainActivity)
+                if (info.isUpdateAvailable) {
+                    availableAppUpdate = info
+                    binding.viewUpdateDot.visibility = View.VISIBLE
+                    appUpdateStatusLine = "New version ready · v${info.remoteVersionName}"
+                } else {
+                    availableAppUpdate = null
+                    binding.viewUpdateDot.visibility = View.GONE
+                    appUpdateStatusLine = "Up to date · v${info.currentVersionName}"
+                }
+                refreshSettingsAppUpdateUi()
+            }
+        }
+    }
+
+    private fun handleAppUpdateButtonClick() {
+        if (isAppUpdateBusy) return
+
+        val readyApk = downloadedUpdateApk
+        val pendingUpdate = availableAppUpdate
+        if (readyApk != null && readyApk.exists() && pendingUpdate?.isUpdateAvailable == true) {
+            triggerApkInstall(readyApk)
+            return
+        }
+
+        if (pendingUpdate != null && pendingUpdate.isUpdateAvailable) {
+            startAppUpdateDownload(pendingUpdate)
+            return
+        }
+
+        isAppUpdateBusy = true
+        appUpdateStatusLine = "Checking for new version…"
+        appUpdateProgressPct = -1
+        refreshSettingsAppUpdateUi()
+
+        lifecycleScope.launch {
+            try {
+                val info = AppUpdater.checkForUpdate(this@MainActivity)
+                if (info.isUpdateAvailable) {
+                    availableAppUpdate = info
+                    binding.viewUpdateDot.visibility = View.VISIBLE
+                    appUpdateStatusLine = "Found v${info.remoteVersionName} — downloading…"
+                    isAppUpdateBusy = false
+                    refreshSettingsAppUpdateUi()
+                    startAppUpdateDownload(info)
+                } else {
+                    availableAppUpdate = null
+                    binding.viewUpdateDot.visibility = View.GONE
+                    appUpdateStatusLine = "Up to date · v${info.currentVersionName}"
+                    isAppUpdateBusy = false
+                    appUpdateProgressPct = 0
+                    refreshSettingsAppUpdateUi()
+                }
+            } catch (t: Throwable) {
+                appUpdateStatusLine = t.message?.take(60) ?: "Check failed"
+                isAppUpdateBusy = false
+                appUpdateProgressPct = 0
+                refreshSettingsAppUpdateUi(isError = true)
+            }
+        }
+    }
+
+    private fun startAppUpdateDownload(info: AppUpdateInfo) {
+        isAppUpdateBusy = true
+        appUpdateProgressPct = 0
+        appUpdateStatusLine = "Downloading v${info.remoteVersionName}…"
+        refreshSettingsAppUpdateUi()
+
+        lifecycleScope.launch {
+            try {
+                val apkFile = AppUpdater.downloadUpdate(this@MainActivity, info) { pct, downloaded, total ->
+                    runOnUiThread {
+                        appUpdateProgressPct = pct
+                        val dlMb = downloaded / (1024.0 * 1024.0)
+                        appUpdateStatusLine = if (total > 0L && pct >= 0) {
+                            val totalMb = total / (1024.0 * 1024.0)
+                            String.format("Downloading %d%% · %.1f / %.1f MB", pct, dlMb, totalMb)
+                        } else {
+                            String.format("Downloading · %.1f MB", dlMb)
+                        }
+                        refreshSettingsAppUpdateUi()
+                    }
+                }
+                downloadedUpdateApk = apkFile
+                isAppUpdateBusy = false
+                appUpdateProgressPct = 100
+                appUpdateStatusLine = "Ready to install · v${info.remoteVersionName}"
+                refreshSettingsAppUpdateUi()
+                triggerApkInstall(apkFile)
+            } catch (t: Throwable) {
+                isAppUpdateBusy = false
+                appUpdateProgressPct = 0
+                appUpdateStatusLine = t.message?.take(60) ?: "Download failed"
+                refreshSettingsAppUpdateUi(isError = true)
+            }
+        }
+    }
+
+    private fun triggerApkInstall(apkFile: File) {
+        runCatching {
+            val launched = AppUpdater.installApk(this, apkFile)
+            if (!launched) {
+                pendingInstallAfterSettings = true
+                Toast.makeText(
+                    this,
+                    "Allow installing apps, then return here",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }.onFailure { err ->
+            Toast.makeText(this, err.message ?: "Could not open installer", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun refreshSettingsAppUpdateUi(isError: Boolean = false) {
+        val sb = activeSettingsBinding ?: return
+        val (verName, _) = getAppVersionInfo()
+        val update = availableAppUpdate
+        val readyApk = downloadedUpdateApk
+
+        sb.tvAppUpdateStatus.text = when {
+            update?.isUpdateAvailable == true -> "App · v$verName → v${update.remoteVersionName}"
+            else -> "App · v$verName"
+        }
+
+        sb.tvAppUpdateMeta.text = appUpdateStatusLine ?: when {
+            update?.isUpdateAvailable == true && update.notes.isNotBlank() -> update.notes
+            update?.isUpdateAvailable == true -> "Tap Update to download"
+            else -> "Checks GitHub directly"
+        }
+
+        val metaColor = when {
+            isError -> colorDanger
+            update?.isUpdateAvailable == true && !isAppUpdateBusy -> Color.parseColor("#22C55E")
+            appUpdateStatusLine?.startsWith("Up to date") == true -> Color.parseColor("#22C55E")
+            else -> colorSubtle
+        }
+        sb.tvAppUpdateMeta.setTextColor(metaColor)
+
+        if (isAppUpdateBusy) {
+            sb.pbAppUpdate.visibility = View.VISIBLE
+            if (appUpdateProgressPct < 0) {
+                sb.pbAppUpdate.isIndeterminate = true
+            } else {
+                sb.pbAppUpdate.isIndeterminate = false
+                sb.pbAppUpdate.setProgressCompat(appUpdateProgressPct, true)
+            }
+            sb.btnUpdateApp.isEnabled = false
+            sb.btnUpdateApp.text = if (appUpdateProgressPct >= 0) "$appUpdateProgressPct%" else "…"
+        } else {
+            sb.pbAppUpdate.visibility = View.GONE
+            sb.btnUpdateApp.isEnabled = true
+            sb.btnUpdateApp.text = when {
+                readyApk != null && readyApk.exists() && update?.isUpdateAvailable == true -> "Install"
+                update?.isUpdateAvailable == true -> "Update"
+                else -> "Check"
+            }
+        }
     }
 
     private fun showAboutSheet() {
@@ -700,16 +905,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun getAppVersionInfo(): Pair<String, Long> {
-        return runCatching {
-            val info = packageManager.getPackageInfo(packageName, 0)
-            val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                info.longVersionCode
-            } else {
-                @Suppress("DEPRECATION")
-                info.versionCode.toLong()
-            }
-            (info.versionName ?: "1.0.0") to code
-        }.getOrDefault("1.7.0" to 8L)
+        return AppUpdater.getInstalledVersion(this)
     }
 
     private fun clearBottomSheetBackground(dialog: BottomSheetDialog) {
