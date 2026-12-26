@@ -37,6 +37,7 @@ class KonMediaApp : Application() {
         private const val PREFS_NAME = "kon_engine"
         private const val KEY_LAST_UPDATE_MS = "last_ytdlp_update_ms"
         private const val UPDATE_INTERVAL_MS = 24L * 60L * 60L * 1000L
+        private const val FORCE_UPDATE_COOLDOWN_MS = 60L * 60L * 1000L
         private const val DIRECT_YTDLP_URL = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp"
         private const val MIN_YTDLP_BYTES = 1_000_000L
         private val TAG_VERSION_REGEX = Regex("""/releases/download/([^/]+)/""")
@@ -47,6 +48,7 @@ class KonMediaApp : Application() {
         private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         private val initLock = Any()
         private val updateLock = Any()
+        private val activeDownloads = java.util.concurrent.atomic.AtomicInteger(0)
 
         @Volatile
         private var ytdlInitialized = false
@@ -59,6 +61,16 @@ class KonMediaApp : Application() {
 
         private val _engineError = MutableStateFlow<String?>(null)
         val engineError: StateFlow<String?> = _engineError.asStateFlow()
+
+        fun beginEngineUse() {
+            activeDownloads.incrementAndGet()
+        }
+
+        fun endEngineUse() {
+            if (activeDownloads.decrementAndGet() < 0) {
+                activeDownloads.set(0)
+            }
+        }
 
         fun ensureEngineReady(ctx: Context): Boolean {
             if (ytdlInitialized && ffmpegInitialized) return true
@@ -106,25 +118,25 @@ class KonMediaApp : Application() {
             }.getOrNull()?.takeIf { it.isNotBlank() }
         }
 
-        /** Auto-update yt-dlp at most once per 24h on Wi-Fi or mobile data. */
+        /** Auto-update yt-dlp safely without stalling active downloads or repeating recent checks. */
         fun updateEngineIfStale(ctx: Context, force: Boolean = false): String? {
             val appCtx = ctx.applicationContext
             if (!ensureEngineReady(appCtx)) return null
+            if (!force && activeDownloads.get() > 0) return null
             val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val lastMs = prefs.getLong(KEY_LAST_UPDATE_MS, 0L)
-            if (!force && lastMs > 0L && System.currentTimeMillis() - lastMs < UPDATE_INTERVAL_MS) {
-                return null
-            }
-            return runCatching { updateEngineReliable(appCtx, force) }.getOrNull()
+            val elapsed = System.currentTimeMillis() - lastMs
+            if (!force && lastMs > 0L && elapsed < UPDATE_INTERVAL_MS) return null
+            if (force && lastMs > 0L && elapsed < FORCE_UPDATE_COOLDOWN_MS) return null
+            return runCatching { updateEngineReliable(appCtx) }.getOrNull()
         }
 
         /**
          * Update yt-dlp reliably on both Wi-Fi and mobile data:
-         * 1) Try standard YoutubeDLUpdater API call.
-         * 2) If GitHub API rate-limits (HTTP 403 on carrier NAT / CGNAT), download the
-         *    latest release asset directly via releases/latest/download/yt-dlp (no API quota).
+         * 1) Resolve direct release redirect (zero api.github.com 403 rate-limit wait).
+         * 2) Atomic sibling-file swap so a running download never reads a half-written zipapp.
          */
-        fun updateEngineReliable(ctx: Context, force: Boolean = true): String {
+        fun updateEngineReliable(ctx: Context): String {
             val appCtx = ctx.applicationContext
             if (!ensureEngineReady(appCtx)) {
                 throw IllegalStateException("Engine not ready")
@@ -175,7 +187,7 @@ class KonMediaApp : Application() {
                         readTimeout = 20_000
                         instanceFollowRedirects = false
                         useCaches = false
-                        setRequestProperty("User-Agent", "KON-Media-Android/1.8")
+                        setRequestProperty("User-Agent", "KON-Media-Android/1.12")
                         setRequestProperty("Cache-Control", "no-cache")
                     }
                     conn = nextConn
@@ -223,20 +235,30 @@ class KonMediaApp : Application() {
                 }
 
                 val targetFile = locateYtdlpBinary(ctx)
-                targetFile.parentFile?.mkdirs()
-                val backup = File(targetFile.parentFile, "${targetFile.name}.bak")
-                if (targetFile.exists()) {
-                    targetFile.copyTo(backup, overwrite = true)
-                }
+                val parent = targetFile.parentFile?.apply { mkdirs() }
+                    ?: throw IllegalStateException("Update directory unavailable")
+                val stagedFile = File(parent, "${targetFile.name}.new")
+                val backup = File(parent, "${targetFile.name}.bak")
+                runCatching { stagedFile.delete() }
+                tmpFile.copyTo(stagedFile, overwrite = true)
+                stagedFile.setReadable(true, false)
+                stagedFile.setExecutable(true, false)
+
                 try {
-                    tmpFile.copyTo(targetFile, overwrite = true)
-                    targetFile.setReadable(true, false)
-                    targetFile.setExecutable(true, false)
-                    backup.delete()
+                    if (targetFile.exists()) {
+                        runCatching { backup.delete() }
+                        targetFile.copyTo(backup, overwrite = true)
+                    }
+                    // Atomic POSIX rename replaces the directory entry cleanly so running processes keep old inode
+                    if (!stagedFile.renameTo(targetFile)) {
+                        stagedFile.copyTo(targetFile, overwrite = true)
+                        stagedFile.delete()
+                    }
+                    runCatching { backup.delete() }
                 } catch (e: Throwable) {
+                    runCatching { stagedFile.delete() }
                     if (backup.exists()) {
-                        backup.copyTo(targetFile, overwrite = true)
-                        backup.delete()
+                        runCatching { backup.renameTo(targetFile) }
                     }
                     throw e
                 }

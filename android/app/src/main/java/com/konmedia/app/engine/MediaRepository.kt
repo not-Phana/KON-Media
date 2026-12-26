@@ -63,6 +63,7 @@ object MediaRepository {
     private val UNSAFE_FILE_CHARS = Regex("""[\\/:*?"<>|\x00-\x1F]+""")
 
     private val cancelledJobs: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
+    private val activeProcessIds = ConcurrentHashMap<String, String>()
     private val activeHttpConnections = ConcurrentHashMap<String, CopyOnWriteArrayList<HttpURLConnection>>()
 
     private const val SEARCH_CACHE_TTL_MS = 5 * 60 * 1000L
@@ -481,6 +482,15 @@ object MediaRepository {
             val displayName = buildSafeFilename(job.title, finalExt)
             val mimeType = resolveMimeType(finalExt, job.format.isAudio)
 
+            onProgress(
+                job.copy(
+                    status = DownloadStatus.MERGING,
+                    progress = 99f,
+                    speedText = "Saving to phone…",
+                    etaText = "",
+                    error = null
+                )
+            )
             val savedUri = saveToPublicDownloads(context, downloadedFile, displayName, mimeType)
 
             val completed = job.copy(
@@ -527,6 +537,7 @@ object MediaRepository {
             onProgress(state)
             state
         } finally {
+            activeProcessIds.remove(job.id)
             activeHttpConnections.remove(job.id)?.forEach { runCatching { it.disconnect() } }
             cancelledJobs.remove(job.id)
             runCatching { tmpDir.deleteRecursively() }
@@ -535,12 +546,14 @@ object MediaRepository {
 
     fun cancel(jobId: String) {
         cancelledJobs.add(jobId)
+        val procId = activeProcessIds.remove(jobId) ?: jobId
+        runCatching { YoutubeDL.getInstance().destroyProcessById(procId) }
         runCatching { YoutubeDL.getInstance().destroyProcessById(jobId) }
         activeHttpConnections.remove(jobId)?.forEach { runCatching { it.disconnect() } }
     }
 
     suspend fun updateEngine(context: Context): String = withContext(Dispatchers.IO) {
-        KonMediaApp.updateEngineReliable(context, force = true)
+        KonMediaApp.updateEngineReliable(context)
     }
 
     fun isOnWifi(context: Context): Boolean {
@@ -552,18 +565,6 @@ object MediaRepository {
             caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
     }
 
-    private fun hasActiveIpv4(context: Context): Boolean {
-        return runCatching {
-            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-                ?: return@runCatching true
-            val network = cm.activeNetwork ?: return@runCatching true
-            val props = cm.getLinkProperties(network) ?: return@runCatching true
-            props.linkAddresses.any { addr ->
-                addr.address is java.net.Inet4Address && !addr.address.isLoopbackAddress
-            }
-        }.getOrDefault(true)
-    }
-
     fun friendlyError(t: Throwable): String {
         if (t is YoutubeDL.CanceledException || t is CancellationException) return "Cancelled"
 
@@ -571,8 +572,8 @@ object MediaRepository {
         val lower = msg.lowercase(Locale.US)
 
         return when {
-            t is SocketTimeoutException || "timed out" in lower || "timeout" in lower ->
-                "Connection timed out"
+            t is SocketTimeoutException || "timed out" in lower || "timeout" in lower || "no progress" in lower ->
+                "Timed out — tap Retry"
             t is UnknownHostException || "unable to resolve host" in lower || "network is unreachable" in lower ->
                 "No internet connection"
             t is SSLException || "certificate" in lower ->
@@ -584,17 +585,19 @@ object MediaRepository {
             "unsupported url" in lower || "invalid link" in lower ->
                 "Unsupported link"
             "private video" in lower || "video unavailable" in lower || "removed" in lower || "deleted" in lower ->
-                "Media unavailable"
+                "Video unavailable"
             "geo" in lower && "restrict" in lower || "not available in your country" in lower ->
                 "Region restricted"
-            "members-only" in lower || "sign in" in lower || "login" in lower || "cookies" in lower || "403" in lower ->
+            "members-only" in lower || "sign in" in lower || "login" in lower || "cookies" in lower ->
+                "Needs sign-in on site"
+            "403" in lower ->
                 "Blocked (403) — update engine"
             "requested format is not available" in lower || "no video formats" in lower ->
                 "Format unavailable — retry"
             "404" in lower ->
                 "Link not found"
             "http error 429" in lower || "too many requests" in lower ->
-                "Try again shortly"
+                "Rate limited — try shortly"
             "cancel" in lower || "destroy" in lower ->
                 "Cancelled"
             "ffmpeg" in lower ->
@@ -606,19 +609,18 @@ object MediaRepository {
                     .map { it.trim() }
                     .firstOrNull {
                         it.isNotEmpty() &&
-                            !it.startsWith("ERROR:", ignoreCase = true) &&
                             !it.startsWith("Traceback") &&
                             !it.startsWith("File \"") &&
                             !it.startsWith("at ") &&
                             "bot" !in it.lowercase(Locale.US)
                     }
                 val clean = firstLine
-                    ?.replace(Regex("""^ERROR:\s*\[[^]]+]\s*[^:]*:\s*""", RegexOption.IGNORE_CASE), "")
+                    ?.replace(Regex("""^ERROR:\s*(?:\[[^]]+]\s*[^:]*:\s*)?""", RegexOption.IGNORE_CASE), "")
                     ?.trim()
-                if (!clean.isNullOrEmpty() && clean.length <= 64 && !clean.contains("Exception")) {
+                if (!clean.isNullOrEmpty() && clean.length <= 72 && !clean.contains("Exception")) {
                     clean
                 } else {
-                    "Download failed"
+                    "Download failed — tap Retry"
                 }
             }
         }
@@ -642,63 +644,105 @@ object MediaRepository {
         ensureReady(context)
         if (isCancelled(job.id)) return null
 
-        // Force IPv4 only on Wi-Fi (many cellular carriers use IPv6/NAT64 where IPv4 breaks!)
-        val useIpv4 = isOnWifi(context) && hasActiveIpv4(context)
+        val ytdlpCacheDir = File(context.cacheDir, "ytdlp_cache").apply { mkdirs() }
         var lastError: Throwable? = null
+        var needRemoteEjs = false
+        var forceIpv4 = false
 
-        for (attempt in 0..1) {
-            if (isCancelled(job.id)) return null
-            if (attempt == 1) {
-                onProgress(
-                    job.copy(
-                        status = DownloadStatus.DOWNLOADING,
-                        progress = 0f,
-                        speedText = "Updating engine…",
-                        etaText = "",
-                        error = null
-                    )
-                )
-                KonMediaApp.updateEngineIfStale(context, force = true)
+        KonMediaApp.beginEngineUse()
+        try {
+            for (attempt in 0..1) {
                 if (isCancelled(job.id)) return null
-                tmpDir.listFiles()?.forEach { runCatching { it.deleteRecursively() } }
-            }
+                if (attempt == 1) {
+                    val errLower = lastError?.message.orEmpty().lowercase(Locale.US)
+                    // Only attempt engine update if error suggests outdated extractor, and cooldown allows
+                    if ("403" in errLower || "unable to extract" in errLower || "nsig" in errLower || "n challenge" in errLower || "ejs" in errLower) {
+                        onProgress(
+                            job.copy(
+                                status = DownloadStatus.DOWNLOADING,
+                                progress = 0f,
+                                speedText = "Switching method…",
+                                etaText = "",
+                                error = null
+                            )
+                        )
+                        KonMediaApp.updateEngineIfStale(context, force = true)
+                    } else {
+                        onProgress(
+                            job.copy(
+                                status = DownloadStatus.DOWNLOADING,
+                                progress = 0f,
+                                speedText = "Retrying stream…",
+                                etaText = "",
+                                error = null
+                            )
+                        )
+                    }
+                    if (isCancelled(job.id)) return null
+                    tmpDir.listFiles()?.forEach { runCatching { it.deleteRecursively() } }
+                }
 
-            try {
-                return runYoutubeDlOnce(job, tmpDir, useIpv4 && attempt == 0, useFallbackFormat = attempt == 1, onProgress)
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (t: Throwable) {
-                if (isCancelled(job.id) || t is YoutubeDL.CanceledException) throw t
-                lastError = t
-                val lower = t.message.orEmpty().lowercase(Locale.US)
-                val retryable = attempt == 0 && (
-                    "403" in lower ||
-                        "sign in" in lower ||
-                        "n challenge" in lower ||
-                        "nsig" in lower ||
-                        "no video formats" in lower ||
-                        "requested format" in lower ||
-                        "unable to extract" in lower ||
-                        "downloaded file is empty" in lower ||
-                        "timed out" in lower ||
-                        "network is unreachable" in lower
+                try {
+                    return runYoutubeDlOnce(
+                        job = job,
+                        tmpDir = tmpDir,
+                        cacheDir = ytdlpCacheDir,
+                        useIpv4 = forceIpv4,
+                        useFallbackFormat = attempt == 1,
+                        enableRemoteEjs = needRemoteEjs,
+                        attempt = attempt,
+                        onProgress = onProgress
                     )
-                if (!retryable) throw t
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    if (isCancelled(job.id) || t is YoutubeDL.CanceledException) throw t
+                    lastError = t
+                    val lower = t.message.orEmpty().lowercase(Locale.US)
+                    needRemoteEjs = "ejs" in lower || "challenge" in lower || "nsig" in lower || "signature" in lower
+                    if (isOnWifi(context) && ("timed out" in lower || "timeout" in lower || "no progress" in lower || "unreachable" in lower)) {
+                        forceIpv4 = true
+                    }
+                    val retryable = attempt == 0 && (
+                        "403" in lower ||
+                            "sign in" in lower ||
+                            "n challenge" in lower ||
+                            "nsig" in lower ||
+                            "ejs" in lower ||
+                            "signature" in lower ||
+                            "no video formats" in lower ||
+                            "requested format" in lower ||
+                            "unable to extract" in lower ||
+                            "downloaded file is empty" in lower ||
+                            "timed out" in lower ||
+                            "timeout" in lower ||
+                            "no progress" in lower ||
+                            "network is unreachable" in lower ||
+                            "file missing" in lower
+                        )
+                    if (!retryable) throw t
+                }
             }
+        } finally {
+            KonMediaApp.endEngineUse()
         }
 
         throw lastError ?: IllegalStateException("Download failed")
     }
 
-    private fun runYoutubeDlOnce(
+    private suspend fun runYoutubeDlOnce(
         job: DownloadJob,
         tmpDir: File,
+        cacheDir: File,
         useIpv4: Boolean,
         useFallbackFormat: Boolean,
+        enableRemoteEjs: Boolean,
+        attempt: Int,
         onProgress: (DownloadJob) -> Unit
-    ): File? {
+    ): File? = coroutineScope {
         val formatSelector = if (useFallbackFormat && !job.format.isAudio) {
-            "best[ext=mp4]/bestvideo+bestaudio/best"
+            // Single-file progressive MP4 first on fallback avoids dual-stream 403s and merge stalls
+            "best[ext=mp4]/best[vcodec!=none][acodec!=none]/bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best"
         } else {
             job.format.formatSelector
         }
@@ -706,20 +750,22 @@ object MediaRepository {
         val request = YoutubeDLRequest(job.url).apply {
             addOption("-o", File(tmpDir, "%(title).100B [%(id)s].%(ext)s").absolutePath)
             addOption("-f", formatSelector)
+            // Crucial: prevents youtubedl-android from injecting --no-cache-dir on every run
+            addOption("--cache-dir", cacheDir.absolutePath)
             addOption("--no-playlist")
-            addOption("--no-warnings")
             addOption("--no-mtime")
             addOption("--no-check-formats")
-            // Real-time line-by-line progress callbacks
             addOption("--newline")
             addOption("--progress")
-            // Fast & resilient on both Wi-Fi and mobile data
-            addOption("--concurrent-fragments", "6")
-            addOption("--socket-timeout", "10")
-            addOption("--retries", "2")
-            addOption("--fragment-retries", "2")
+            // Keep retries tight so a dead route fails fast and flips to fallback instead of hanging forever
+            addOption("--concurrent-fragments", "4")
+            addOption("--socket-timeout", "8")
+            addOption("--retries", "1")
+            addOption("--fragment-retries", "1")
             addOption("--extractor-retries", "1")
-            addOption("--remote-components", "ejs:github")
+            if (enableRemoteEjs) {
+                addOption("--remote-components", "ejs:github")
+            }
             if (useIpv4) {
                 addOption("--force-ipv4")
             }
@@ -732,80 +778,132 @@ object MediaRepository {
             }
         }
 
+        val procId = "${job.id}_a$attempt"
+        activeProcessIds[job.id] = procId
+
         onProgress(
             job.copy(
                 status = DownloadStatus.DOWNLOADING,
                 progress = 0f,
-                speedText = "Connecting…",
+                speedText = if (attempt == 0) "Connecting…" else "Trying backup route…",
                 etaText = "",
                 error = null
             )
         )
 
-        var lastEmitMs = 0L
-        var lastStatus = DownloadStatus.DOWNLOADING
-        var lastSpeed = "Connecting…"
-        var lastEta = ""
-        var lastPercent = 0f
+        val lastActivityMs = AtomicLong(System.currentTimeMillis())
+        val startedMs = System.currentTimeMillis()
+        val watchdogTripped = java.util.concurrent.atomic.AtomicBoolean(false)
+        val capturedErrors = java.util.Collections.synchronizedList(ArrayList<String>())
 
-        YoutubeDL.getInstance().execute(request, job.id) { progress, etaInSeconds, line ->
-            val text = line.orEmpty().trim()
-            val lower = text.lowercase(Locale.US)
-            val merging = isMergingLine(text)
-            val status = if (merging) DownloadStatus.MERGING else DownloadStatus.DOWNLOADING
-
-            val speedMatch = SPEED_REGEX.find(text)
-            if (speedMatch != null) {
-                lastSpeed = speedMatch.groupValues[1].replace(" ", "")
-            } else if (lastPercent <= 0f && text.isNotEmpty()) {
-                lastSpeed = when {
-                    "extracting" in lower || "downloading webpage" in lower -> "Finding video…"
-                    "downloading player" in lower || "solving" in lower -> "Preparing stream…"
-                    "downloading m3u8" in lower || "downloading api" in lower -> "Loading quality…"
-                    "retrying" in lower || "got error" in lower -> "Retrying fast…"
-                    "destination:" in lower -> "Starting download…"
-                    else -> lastSpeed
+        // Kill hung yt-dlp processes instead of letting the bar spin at 0% forever
+        val watchdog = async(Dispatchers.IO) {
+            while (true) {
+                kotlinx.coroutines.delay(2_000L)
+                val now = System.currentTimeMillis()
+                val idleMs = now - lastActivityMs.get()
+                val totalMs = now - startedMs
+                // Allow up to 45s to start producing progress/bytes, or 35s idle mid-download
+                if (idleMs >= 35_000L || totalMs >= 45_000L && lastActivityMs.get() == startedMs) {
+                    watchdogTripped.set(true)
+                    runCatching { YoutubeDL.getInstance().destroyProcessById(procId) }
+                    break
                 }
-            }
-
-            val parsedPct = if (text.contains("[download]", ignoreCase = true)) {
-                PROGRESS_PCT_REGEX.find(text)?.groupValues?.getOrNull(1)?.toFloatOrNull()
-            } else {
-                null
-            }
-
-            val pct = when {
-                merging -> maxOf(lastPercent, 98f)
-                progress >= 0f -> maxOf(lastPercent, progress.coerceIn(0f, 99.5f))
-                parsedPct != null -> maxOf(lastPercent, parsedPct.coerceIn(0f, 99.5f))
-                else -> lastPercent
-            }
-            lastPercent = pct
-
-            val etaText = when {
-                merging -> ""
-                etaInSeconds > 0L -> formatEta(etaInSeconds)
-                else -> ETA_REGEX.find(text)?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() } ?: lastEta
-            }
-            lastEta = etaText
-
-            val now = System.currentTimeMillis()
-            if (status != lastStatus || now - lastEmitMs >= 90L || pct >= 99f) {
-                lastEmitMs = now
-                lastStatus = status
-                onProgress(
-                    job.copy(
-                        status = status,
-                        progress = pct,
-                        speedText = if (merging) "" else lastSpeed,
-                        etaText = etaText,
-                        error = null
-                    )
-                )
             }
         }
 
-        return pickOutputFile(tmpDir, job.format.ext.lowercase(Locale.US))
+        var lastEmitMs = 0L
+        var lastStatus = DownloadStatus.DOWNLOADING
+        var lastSpeed = if (attempt == 0) "Connecting…" else "Trying backup route…"
+        var lastEta = ""
+        var lastPercent = 0f
+
+        try {
+            // redirectErrorStream = true so live errors, retries, and stages appear in real time instead of disappearing silently
+            YoutubeDL.getInstance().execute(request, procId, true) { progress, etaInSeconds, line ->
+                val text = line.orEmpty().trim()
+                if (text.isNotEmpty()) {
+                    lastActivityMs.set(System.currentTimeMillis())
+                }
+                val lower = text.lowercase(Locale.US)
+                if (text.startsWith("ERROR:", ignoreCase = true) || "http error" in lower || "timed out" in lower) {
+                    if (capturedErrors.size < 6) capturedErrors.add(text)
+                }
+
+                val merging = isMergingLine(text)
+                val status = if (merging) DownloadStatus.MERGING else DownloadStatus.DOWNLOADING
+
+                val speedMatch = SPEED_REGEX.find(text)
+                if (speedMatch != null) {
+                    lastSpeed = speedMatch.groupValues[1].replace(" ", "")
+                } else if (lastPercent <= 0f && text.isNotEmpty()) {
+                    lastSpeed = when {
+                        "extracting" in lower || "downloading webpage" in lower -> "Finding video…"
+                        "downloading player" in lower || "solving" in lower -> "Preparing stream…"
+                        "downloading m3u8" in lower || "downloading api" in lower -> "Loading quality…"
+                        "downloading" in lower && "ejs" in lower -> "Preparing solver…"
+                        "retrying" in lower || "got error" in lower -> "Retrying fast…"
+                        "destination:" in lower -> "Starting download…"
+                        "http error 403" in lower -> "Switching route…"
+                        else -> lastSpeed
+                    }
+                }
+
+                val parsedPct = if (text.contains("[download]", ignoreCase = true)) {
+                    PROGRESS_PCT_REGEX.find(text)?.groupValues?.getOrNull(1)?.toFloatOrNull()
+                } else {
+                    null
+                }
+
+                val pct = when {
+                    merging -> maxOf(lastPercent, 98f)
+                    progress >= 0f -> maxOf(lastPercent, progress.coerceIn(0f, 99.5f))
+                    parsedPct != null -> maxOf(lastPercent, parsedPct.coerceIn(0f, 99.5f))
+                    else -> lastPercent
+                }
+                lastPercent = pct
+
+                val etaText = when {
+                    merging -> ""
+                    etaInSeconds > 0L -> formatEta(etaInSeconds)
+                    else -> ETA_REGEX.find(text)?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() } ?: lastEta
+                }
+                lastEta = etaText
+
+                val now = System.currentTimeMillis()
+                if (status != lastStatus || now - lastEmitMs >= 90L || pct >= 99f) {
+                    lastEmitMs = now
+                    lastStatus = status
+                    onProgress(
+                        job.copy(
+                            status = status,
+                            progress = pct,
+                            speedText = if (merging) "" else lastSpeed,
+                            etaText = etaText,
+                            error = null
+                        )
+                    )
+                }
+            }
+        } catch (t: Throwable) {
+            if (watchdogTripped.get() && !isCancelled(job.id)) {
+                val hint = capturedErrors.lastOrNull()?.let { "Timed out: $it" } ?: "Timed out — no progress"
+                throw SocketTimeoutException(hint)
+            }
+            if (t !is YoutubeDL.CanceledException && t.message.isNullOrBlank() && capturedErrors.isNotEmpty()) {
+                throw IllegalStateException(capturedErrors.last())
+            }
+            throw t
+        } finally {
+            watchdog.cancel()
+            activeProcessIds.remove(job.id, procId)
+        }
+
+        if (watchdogTripped.get() && !isCancelled(job.id)) {
+            throw SocketTimeoutException("Timed out — no progress")
+        }
+
+        return@coroutineScope pickOutputFile(tmpDir, job.format.ext.lowercase(Locale.US))
     }
 
     private fun openFollowedConnection(
