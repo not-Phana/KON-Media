@@ -1,16 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<com.google.android.material.card.MaterialCardView xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:orientation="vertical">
+    android:layout_marginHorizontal="14dp"
+    android:layout_marginBottom="10dp"
+    app:cardBackgroundColor="#0E0E12"
+    app:cardCornerRadius="16dp"
+    app:cardElevation="0dp"
+    app:strokeColor="#1F1F28"
+    app:strokeWidth="1dp">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:paddingHorizontal="16dp"
-        android:paddingVertical="12dp">
+        android:padding="14dp">
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -19,11 +24,13 @@
             android:orientation="horizontal">
 
             <com.google.android.material.card.MaterialCardView
-                android:layout_width="80dp"
-                android:layout_height="46dp"
-                app:cardBackgroundColor="#1B1B20"
-                app:cardCornerRadius="8dp"
-                app:cardElevation="0dp">
+                android:layout_width="88dp"
+                android:layout_height="52dp"
+                app:cardBackgroundColor="#181820"
+                app:cardCornerRadius="10dp"
+                app:cardElevation="0dp"
+                app:strokeColor="#252530"
+                app:strokeWidth="1dp">
 
                 <ImageView
                     android:id="@+id/ivJobThumb"
@@ -34,8 +41,8 @@
 
                 <ImageView
                     android:id="@+id/ivJobIcon"
-                    android:layout_width="20dp"
-                    android:layout_height="20dp"
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
                     android:layout_gravity="center"
                     android:contentDescription="@null"
                     android:src="@drawable/ic_kon_video"
@@ -56,13 +63,13 @@
                     android:ellipsize="end"
                     android:fontFamily="sans-serif-medium"
                     android:maxLines="2"
-                    android:textColor="#F4F4F5"
-                    android:textSize="13sp" />
+                    android:textColor="#FAFAFA"
+                    android:textSize="13.5sp" />
 
                 <LinearLayout
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="3dp"
+                    android:layout_marginTop="4dp"
                     android:gravity="center_vertical"
                     android:orientation="horizontal">
 
@@ -70,23 +77,19 @@
                         android:id="@+id/tvJobFormat"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:fontFamily="sans-serif"
+                        android:background="@drawable/bg_kon_badge"
+                        android:fontFamily="sans-serif-medium"
                         android:fontFeatureSettings="tnum"
-                        android:textColor="#A1A1AA"
-                        android:textSize="12sp" />
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginHorizontal="5dp"
-                        android:text="·"
-                        android:textColor="#52525B"
-                        android:textSize="12sp" />
+                        android:paddingHorizontal="7dp"
+                        android:paddingVertical="1dp"
+                        android:textColor="#D4D4D8"
+                        android:textSize="10.5sp" />
 
                     <TextView
                         android:id="@+id/tvJobStatus"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
                         android:fontFamily="sans-serif-medium"
                         android:textSize="12sp" />
                 </LinearLayout>
@@ -96,28 +99,28 @@
                 android:id="@+id/btnJobDismiss"
                 android:layout_width="34dp"
                 android:layout_height="34dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
+                android:background="@drawable/bg_kon_icon_circle"
                 android:contentDescription="Dismiss"
-                android:padding="8dp"
+                android:padding="9dp"
                 android:src="@drawable/ic_kon_close"
-                app:tint="#71717A" />
+                app:tint="#8E8E9B" />
         </LinearLayout>
 
         <com.google.android.material.progressindicator.LinearProgressIndicator
             android:id="@+id/progressJob"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
+            android:layout_marginTop="12dp"
             android:max="100"
-            app:indicatorColor="#F4F4F5"
-            app:trackColor="#1B1B20"
-            app:trackCornerRadius="2dp"
-            app:trackThickness="3dp" />
+            app:indicatorColor="#FAFAFA"
+            app:trackColor="#1D1D26"
+            app:trackCornerRadius="3dp"
+            app:trackThickness="4dp" />
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
+            android:layout_marginTop="8dp"
             android:gravity="center_vertical"
             android:orientation="horizontal">
 
@@ -130,24 +133,26 @@
                 android:fontFamily="sans-serif"
                 android:fontFeatureSettings="tnum"
                 android:maxLines="1"
-                android:textColor="#71717A"
+                android:textColor="#8E8E9B"
                 android:textSize="12sp" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnJobCancel"
-                style="@style/Widget.Material3.Button.TextButton"
+                style="@style/Widget.Material3.Button.OutlinedButton"
                 android:layout_width="wrap_content"
                 android:layout_height="30dp"
                 android:fontFamily="sans-serif-medium"
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
                 android:minWidth="0dp"
-                android:paddingHorizontal="10dp"
+                android:paddingHorizontal="12dp"
                 android:text="Cancel"
                 android:textAllCaps="false"
                 android:textColor="#A1A1AA"
-                android:textSize="12sp"
-                app:cornerRadius="8dp" />
+                android:textSize="11.5sp"
+                app:cornerRadius="15dp"
+                app:strokeColor="#262630"
+                app:strokeWidth="1dp" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnJobRetry"
@@ -158,13 +163,13 @@
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
                 android:minWidth="0dp"
-                android:paddingHorizontal="12dp"
+                android:paddingHorizontal="14dp"
                 android:text="Retry"
                 android:textAllCaps="false"
-                android:textColor="#F4F4F5"
-                android:textSize="12sp"
-                app:cornerRadius="8dp"
-                app:strokeColor="#27272E"
+                android:textColor="#FAFAFA"
+                android:textSize="11.5sp"
+                app:cornerRadius="15dp"
+                app:strokeColor="#32323E"
                 app:strokeWidth="1dp" />
 
             <com.google.android.material.button.MaterialButton
@@ -176,18 +181,13 @@
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
                 android:minWidth="0dp"
-                android:paddingHorizontal="14dp"
+                android:paddingHorizontal="16dp"
                 android:text="Watch"
                 android:textAllCaps="false"
-                android:textColor="#0B0B0D"
-                android:textSize="12sp"
-                app:backgroundTint="#F4F4F5"
-                app:cornerRadius="8dp" />
+                android:textColor="#050507"
+                android:textSize="11.5sp"
+                app:backgroundTint="#FAFAFA"
+                app:cornerRadius="15dp" />
         </LinearLayout>
     </LinearLayout>
-
-    <View
-        android:layout_width="match_parent"
-        android:layout_height="1dp"
-        android:background="#1A1A1F" />
-</LinearLayout>
+</com.google.android.material.card.MaterialCardView>

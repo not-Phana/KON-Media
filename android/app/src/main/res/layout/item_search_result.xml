@@ -1,28 +1,29 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<com.google.android.material.card.MaterialCardView xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:background="?attr/selectableItemBackground"
+    android:layout_marginHorizontal="14dp"
+    android:layout_marginBottom="12dp"
     android:clickable="true"
     android:focusable="true"
-    android:orientation="vertical">
+    android:foreground="?attr/selectableItemBackground"
+    app:cardBackgroundColor="#0E0E12"
+    app:cardCornerRadius="18dp"
+    app:cardElevation="0dp"
+    app:strokeColor="#1F1F28"
+    app:strokeWidth="1dp">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:gravity="top"
-        android:orientation="horizontal"
-        android:paddingHorizontal="16dp"
-        android:paddingVertical="12dp">
+        android:orientation="vertical">
 
-        <!-- 16:9 thumbnail, 8dp radius, no outer box border -->
-        <com.google.android.material.card.MaterialCardView
-            android:layout_width="124dp"
-            android:layout_height="70dp"
-            app:cardBackgroundColor="#1B1B20"
-            app:cardCornerRadius="8dp"
-            app:cardElevation="0dp">
+        <!-- Cinematic Widescreen 16:9 Thumbnail -->
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="194dp"
+            android:background="#15151C">
 
             <ImageView
                 android:id="@+id/ivThumb"
@@ -31,28 +32,54 @@
                 android:contentDescription="@null"
                 android:scaleType="centerCrop" />
 
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="84dp"
+                android:layout_gravity="bottom"
+                android:background="@drawable/bg_kon_thumb_scrim" />
+
+            <!-- Subtle Translucent Play Emblem -->
+            <FrameLayout
+                android:layout_width="46dp"
+                android:layout_height="46dp"
+                android:layout_gravity="center"
+                android:background="@drawable/bg_kon_play_glass">
+
+                <ImageView
+                    android:layout_width="20dp"
+                    android:layout_height="20dp"
+                    android:layout_gravity="center"
+                    android:layout_marginStart="2dp"
+                    android:contentDescription="@null"
+                    android:src="@drawable/ic_kon_play"
+                    app:tint="#FAFAFA" />
+            </FrameLayout>
+
+            <!-- Floating Pill Duration Badge -->
             <TextView
                 android:id="@+id/tvDuration"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_gravity="bottom|end"
-                android:layout_margin="5dp"
-                android:background="#CC0B0B0D"
+                android:layout_margin="10dp"
+                android:background="@drawable/bg_kon_duration_pill"
                 android:fontFamily="sans-serif-medium"
                 android:fontFeatureSettings="tnum"
-                android:paddingHorizontal="5dp"
-                android:paddingVertical="1dp"
-                android:textColor="#F4F4F5"
-                android:textSize="10sp"
+                android:paddingHorizontal="9dp"
+                android:paddingVertical="3dp"
+                android:textColor="#FAFAFA"
+                android:textSize="11sp"
                 android:visibility="gone" />
-        </com.google.android.material.card.MaterialCardView>
+        </FrameLayout>
 
+        <!-- Details & Tactile Pill Actions -->
         <LinearLayout
-            android:layout_width="0dp"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginStart="12dp"
-            android:layout_weight="1"
-            android:orientation="vertical">
+            android:orientation="vertical"
+            android:paddingHorizontal="14dp"
+            android:paddingTop="12dp"
+            android:paddingBottom="13dp">
 
             <TextView
                 android:id="@+id/tvTitle"
@@ -60,75 +87,73 @@
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
                 android:fontFamily="sans-serif-medium"
+                android:letterSpacing="-0.01"
                 android:lineSpacingExtra="2dp"
                 android:maxLines="2"
-                android:textColor="#F4F4F5"
-                android:textSize="14sp" />
-
-            <TextView
-                android:id="@+id/tvMeta"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:ellipsize="end"
-                android:fontFamily="sans-serif"
-                android:fontFeatureSettings="tnum"
-                android:maxLines="1"
-                android:textColor="#A1A1AA"
-                android:textSize="12sp" />
+                android:textColor="#FAFAFA"
+                android:textSize="15sp" />
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:gravity="end|center_vertical"
+                android:layout_marginTop="10dp"
+                android:gravity="center_vertical"
                 android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/tvMeta"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="10dp"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:fontFamily="sans-serif"
+                    android:fontFeatureSettings="tnum"
+                    android:maxLines="1"
+                    android:textColor="#8E8E9B"
+                    android:textSize="12sp" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnWatch"
-                    style="@style/Widget.Material3.Button.TextButton"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
                     android:layout_width="wrap_content"
-                    android:layout_height="32dp"
-                    android:layout_marginEnd="6dp"
+                    android:layout_height="34dp"
+                    android:layout_marginEnd="7dp"
                     android:fontFamily="sans-serif-medium"
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
                     android:minWidth="0dp"
-                    android:paddingHorizontal="10dp"
+                    android:paddingHorizontal="12dp"
                     android:text="Watch"
                     android:textAllCaps="false"
-                    android:textColor="#A1A1AA"
+                    android:textColor="#E4E4E7"
                     android:textSize="12sp"
-                    app:cornerRadius="8dp"
+                    app:cornerRadius="17dp"
                     app:icon="@drawable/ic_kon_play"
                     app:iconGravity="textStart"
                     app:iconPadding="4dp"
-                    app:iconSize="14dp"
-                    app:iconTint="#A1A1AA" />
+                    app:iconSize="13dp"
+                    app:iconTint="#FF3B30"
+                    app:strokeColor="#2A2A35"
+                    app:strokeWidth="1dp" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnGet"
                     style="@style/Widget.Material3.Button"
                     android:layout_width="wrap_content"
-                    android:layout_height="32dp"
+                    android:layout_height="34dp"
                     android:fontFamily="sans-serif-medium"
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
                     android:minWidth="0dp"
-                    android:paddingHorizontal="14dp"
+                    android:paddingHorizontal="16dp"
                     android:text="Get"
                     android:textAllCaps="false"
-                    android:textColor="#0B0B0D"
+                    android:textColor="#050507"
                     android:textSize="12sp"
-                    app:backgroundTint="#F4F4F5"
-                    app:cornerRadius="8dp" />
+                    app:backgroundTint="#FAFAFA"
+                    app:cornerRadius="17dp" />
             </LinearLayout>
         </LinearLayout>
     </LinearLayout>
-
-    <View
-        android:layout_width="match_parent"
-        android:layout_height="1dp"
-        android:layout_marginStart="152dp"
-        android:background="#1A1A1F" />
-</LinearLayout>
+</com.google.android.material.card.MaterialCardView>

@@ -21,8 +21,8 @@ import com.konmedia.app.engine.formatDuration
 import com.konmedia.app.engine.formatSize
 import java.util.Locale
 
-private val COLOR_PRIMARY = Color.parseColor("#F4F4F5")
-private val COLOR_ACCENT = Color.parseColor("#A1A1AA")
+private val COLOR_PRIMARY = Color.parseColor("#FAFAFA")
+private val COLOR_ACCENT = Color.parseColor("#FF3B30")
 private val COLOR_SUCCESS = Color.parseColor("#22C55E")
 private val COLOR_DANGER = Color.parseColor("#EF4444")
 private val COLOR_MUTED = Color.parseColor("#A1A1AA")
@@ -55,12 +55,8 @@ class SearchResultAdapter(
             b.tvDuration.visibility = View.GONE
         }
 
-        val metaParts = buildList {
-            if (item.uploader.isNotBlank()) add(item.uploader)
-            if (durationText.isNotEmpty()) add(durationText)
-        }
-        b.tvMeta.text = metaParts.joinToString(" · ")
-        b.tvMeta.visibility = if (metaParts.isEmpty()) View.GONE else View.VISIBLE
+        b.tvMeta.text = item.uploader.ifBlank { "" }
+        b.tvMeta.visibility = if (item.uploader.isBlank()) View.GONE else View.VISIBLE
 
         ImageCache.load(b.ivThumb, item.thumbnailUrl)
 

@@ -70,15 +70,15 @@ class MainActivity : AppCompatActivity() {
     private var appUpdateStatusLine: String? = null
     private var activeSettingsBinding: SheetSettingsBinding? = null
 
-    private val colorPrimary = Color.parseColor("#F4F4F5")
-    private val colorOnPrimary = Color.parseColor("#0B0B0D")
-    private val colorSurfaceAlt = Color.parseColor("#1B1B20")
-    private val colorBorder = Color.parseColor("#27272E")
-    private val colorText = Color.parseColor("#F4F4F5")
+    private val colorPrimary = Color.parseColor("#FAFAFA")
+    private val colorOnPrimary = Color.parseColor("#050507")
+    private val colorSurfaceAlt = Color.parseColor("#17171E")
+    private val colorBorder = Color.parseColor("#262630")
+    private val colorText = Color.parseColor("#FAFAFA")
     private val colorMuted = Color.parseColor("#A1A1AA")
     private val colorSubtle = Color.parseColor("#71717A")
     private val colorDanger = Color.parseColor("#EF4444")
-    private val colorAccent = Color.parseColor("#A1A1AA")
+    private val colorAccent = Color.parseColor("#FF3B30")
 
     private val notificationPermLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -143,13 +143,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupStyleStateLists() {
-        val navColors = ColorStateList(
+        val navIconColors = ColorStateList(
+            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+            intArrayOf(colorAccent, colorSubtle)
+        )
+        val navTextColors = ColorStateList(
             arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
             intArrayOf(colorPrimary, colorSubtle)
         )
-        binding.bottomNav.itemIconTintList = navColors
-        binding.bottomNav.itemTextColor = navColors
-        binding.bottomNav.itemRippleColor = ColorStateList.valueOf(Color.parseColor("#18FFFFFF"))
+        binding.bottomNav.itemIconTintList = navIconColors
+        binding.bottomNav.itemTextColor = navTextColors
+        binding.bottomNav.itemRippleColor = ColorStateList.valueOf(Color.parseColor("#1AFF3B30"))
 
         listOf(
             binding.chipFilterAll,
@@ -175,7 +179,7 @@ class MainActivity : AppCompatActivity() {
         )
         chip.chipStrokeWidth = resources.displayMetrics.density * 1f
         chip.shapeAppearanceModel = chip.shapeAppearanceModel.toBuilder()
-            .setAllCornerSizes(resources.displayMetrics.density * 8f)
+            .setAllCornerSizes(resources.displayMetrics.density * 20f)
             .build()
         chip.isCheckedIconVisible = false
     }

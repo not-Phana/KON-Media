@@ -3,8 +3,8 @@
     <style name="Theme.KonMedia" parent="Theme.Material3.Dark.NoActionBar">
         <item name="colorPrimary">@color/kon_primary</item>
         <item name="colorOnPrimary">@color/kon_on_primary</item>
-        <item name="colorSecondary">@color/kon_muted</item>
-        <item name="colorOnSecondary">@color/kon_bg</item>
+        <item name="colorSecondary">@color/kon_accent</item>
+        <item name="colorOnSecondary">@color/kon_primary</item>
         <item name="colorError">@color/kon_danger</item>
         <item name="android:colorBackground">@color/kon_bg</item>
         <item name="colorSurface">@color/kon_surface</item>
@@ -24,5 +24,11 @@
         <item name="android:statusBarColor">@android:color/black</item>
         <item name="android:navigationBarColor">@android:color/black</item>
         <item name="android:windowFullscreen">true</item>
+    </style>
+
+    <style name="Kon.BottomNav.ActiveIndicator" parent="Widget.Material3.BottomNavigationView.ActiveIndicator">
+        <item name="android:color">#29FF3B30</item>
+        <item name="android:width">52dp</item>
+        <item name="android:height">30dp</item>
     </style>
 </resources>
