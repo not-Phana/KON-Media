@@ -31,46 +31,17 @@
                 android:src="@drawable/ic_kon_logo" />
         </FrameLayout>
 
-        <LinearLayout
+        <TextView
+            android:id="@+id/tvAppTitle"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_marginStart="11dp"
             android:layout_weight="1"
-            android:orientation="vertical">
-
-            <LinearLayout
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <TextView
-                    android:id="@+id/tvAppTitle"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:fontFamily="sans-serif-medium"
-                    android:letterSpacing="-0.02"
-                    android:text="KON Media"
-                    android:textColor="#FAFAFA"
-                    android:textSize="18sp" />
-
-                <View
-                    android:layout_width="5dp"
-                    android:layout_height="5dp"
-                    android:layout_marginStart="6dp"
-                    android:layout_marginTop="1dp"
-                    android:background="@drawable/bg_kon_update_dot" />
-            </LinearLayout>
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:fontFamily="sans-serif"
-                android:letterSpacing="0.02"
-                android:text="PK Intelligence"
-                android:textColor="#666672"
-                android:textSize="10sp" />
-        </LinearLayout>
+            android:fontFamily="sans-serif-medium"
+            android:letterSpacing="-0.02"
+            android:text="KON Media"
+            android:textColor="#FAFAFA"
+            android:textSize="18sp" />
 
         <TextView
             android:id="@+id/tvEngineStatus"
@@ -267,67 +238,15 @@
                     </FrameLayout>
 
                     <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="18dp"
-                        android:fontFamily="sans-serif-medium"
-                        android:letterSpacing="-0.02"
-                        android:text="Find anything to watch"
-                        android:textColor="#FAFAFA"
-                        android:textSize="20sp" />
-
-                    <TextView
                         android:id="@+id/tvSearchEmpty"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="6dp"
+                        android:layout_marginTop="14dp"
                         android:fontFamily="sans-serif"
                         android:gravity="center"
-                        android:text="Search YouTube or paste a link to stream and save offline"
+                        android:text=""
                         android:textColor="#787886"
                         android:textSize="13sp" />
-
-                    <LinearLayout
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="20dp"
-                        android:gravity="center"
-                        android:orientation="horizontal">
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:background="@drawable/bg_kon_badge"
-                            android:fontFamily="sans-serif-medium"
-                            android:paddingHorizontal="11dp"
-                            android:paddingVertical="5dp"
-                            android:text="1080p HD"
-                            android:textColor="#D4D4D8"
-                            android:textSize="11sp" />
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginHorizontal="8dp"
-                            android:background="@drawable/bg_kon_badge"
-                            android:fontFamily="sans-serif-medium"
-                            android:paddingHorizontal="11dp"
-                            android:paddingVertical="5dp"
-                            android:text="MP3 · M4A"
-                            android:textColor="#D4D4D8"
-                            android:textSize="11sp" />
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:background="@drawable/bg_kon_badge"
-                            android:fontFamily="sans-serif-medium"
-                            android:paddingHorizontal="11dp"
-                            android:paddingVertical="5dp"
-                            android:text="Wi-Fi &amp; Data"
-                            android:textColor="#D4D4D8"
-                            android:textSize="11sp" />
-                    </LinearLayout>
                 </LinearLayout>
             </FrameLayout>
         </LinearLayout>
@@ -346,12 +265,6 @@
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
                 android:paddingHorizontal="16dp">
-
-                <View
-                    android:layout_width="3dp"
-                    android:layout_height="14dp"
-                    android:layout_marginEnd="8dp"
-                    android:background="@drawable/bg_kon_accent_bar" />
 
                 <TextView
                     android:id="@+id/tvDownloadsHeader"

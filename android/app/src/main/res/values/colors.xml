@@ -3,15 +3,10 @@
     <color name="kon_bg">#050507</color>
     <color name="kon_surface">#0E0E12</color>
     <color name="kon_surface_alt">#17171E</color>
-    <color name="kon_hairline">#1F1F27</color>
-    <color name="kon_stroke">#262630</color>
     <color name="kon_primary">#FAFAFA</color>
     <color name="kon_on_primary">#050507</color>
     <color name="kon_accent">#FF3B30</color>
-    <color name="kon_accent_soft">#26FF3B30</color>
-    <color name="kon_success">#22C55E</color>
     <color name="kon_danger">#EF4444</color>
     <color name="kon_text">#FAFAFA</color>
     <color name="kon_muted">#A1A1AA</color>
-    <color name="kon_subtle">#71717A</color>
 </resources>

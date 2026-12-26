@@ -135,7 +135,7 @@ class KonMediaApp : Application() {
 
                 // Attempt 1: Direct release redirect (instant, zero api.github.com 403 rate-limit wait on Wi-Fi/cellular)
                 val directResult = runCatching {
-                    downloadLatestYtdlpDirect(appCtx, beforeVer, force)
+                    downloadLatestYtdlpDirect(appCtx, beforeVer)
                 }
                 if (directResult.isSuccess) {
                     prefs.edit().putLong(KEY_LAST_UPDATE_MS, System.currentTimeMillis()).apply()
@@ -161,7 +161,7 @@ class KonMediaApp : Application() {
             }
         }
 
-        private fun downloadLatestYtdlpDirect(ctx: Context, currentVersion: String?, force: Boolean): String {
+        private fun downloadLatestYtdlpDirect(ctx: Context, currentVersion: String?): String {
             var currentUrl = DIRECT_YTDLP_URL
             var resolvedTag: String? = null
             var redirects = 0
@@ -270,13 +270,6 @@ class KonMediaApp : Application() {
                 return baseFiles
             }
             return baseNoBackup
-        }
-
-        fun markEngineUpdated(ctx: Context) {
-            ctx.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .edit()
-                .putLong(KEY_LAST_UPDATE_MS, System.currentTimeMillis())
-                .apply()
         }
     }
 }

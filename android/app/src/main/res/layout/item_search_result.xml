@@ -39,23 +39,6 @@
                 android:layout_gravity="bottom"
                 android:background="@drawable/bg_kon_thumb_scrim" />
 
-            <!-- Subtle Translucent Play Emblem -->
-            <FrameLayout
-                android:layout_width="46dp"
-                android:layout_height="46dp"
-                android:layout_gravity="center"
-                android:background="@drawable/bg_kon_play_glass">
-
-                <ImageView
-                    android:layout_width="20dp"
-                    android:layout_height="20dp"
-                    android:layout_gravity="center"
-                    android:layout_marginStart="2dp"
-                    android:contentDescription="@null"
-                    android:src="@drawable/ic_kon_play"
-                    app:tint="#FAFAFA" />
-            </FrameLayout>
-
             <!-- Floating Pill Duration Badge -->
             <TextView
                 android:id="@+id/tvDuration"

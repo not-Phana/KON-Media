@@ -73,10 +73,6 @@ class SearchResultAdapter(
         }
     }
 
-    fun resetAnimations() {
-        lastAnimatedPosition = -1
-    }
-
     companion object {
         private val DIFF = object : DiffUtil.ItemCallback<SearchResult>() {
             override fun areItemsTheSame(oldItem: SearchResult, newItem: SearchResult): Boolean =
@@ -302,10 +298,6 @@ class LibraryMediaAdapter(
             KonMotion.animateCardIn(b.root, position, staggerBase = (lastAnimatedPosition + 1).coerceAtLeast(0))
             lastAnimatedPosition = position
         }
-    }
-
-    fun resetAnimations() {
-        lastAnimatedPosition = -1
     }
 
     companion object {

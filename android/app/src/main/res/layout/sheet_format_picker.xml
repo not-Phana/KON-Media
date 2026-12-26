@@ -86,28 +86,15 @@
         </LinearLayout>
     </LinearLayout>
 
-    <LinearLayout
+    <TextView
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginTop="18dp"
         android:layout_marginBottom="10dp"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
-
-        <View
-            android:layout_width="3dp"
-            android:layout_height="12dp"
-            android:layout_marginEnd="7dp"
-            android:background="@drawable/bg_kon_accent_bar" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:fontFamily="sans-serif-medium"
-            android:text="Choose quality"
-            android:textColor="#D4D4D8"
-            android:textSize="13sp" />
-    </LinearLayout>
+        android:fontFamily="sans-serif-medium"
+        android:text="Quality"
+        android:textColor="#D4D4D8"
+        android:textSize="13sp" />
 
     <com.google.android.material.chip.ChipGroup
         android:id="@+id/cgFormats"

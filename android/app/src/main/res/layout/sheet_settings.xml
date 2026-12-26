@@ -22,26 +22,13 @@
             android:layout_marginBottom="16dp"
             android:background="@drawable/bg_kon_badge" />
 
-        <LinearLayout
+        <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
-
-            <View
-                android:layout_width="3dp"
-                android:layout_height="15dp"
-                android:layout_marginEnd="8dp"
-                android:background="@drawable/bg_kon_accent_bar" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:fontFamily="sans-serif-medium"
-                android:text="Settings"
-                android:textColor="#FAFAFA"
-                android:textSize="19sp" />
-        </LinearLayout>
+            android:fontFamily="sans-serif-medium"
+            android:text="Settings"
+            android:textColor="#FAFAFA"
+            android:textSize="19sp" />
 
         <!-- Quality & Network Section -->
         <LinearLayout
@@ -137,29 +124,14 @@
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
 
-                <LinearLayout
+                <TextView
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:orientation="vertical">
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:fontFamily="sans-serif"
-                        android:text="Wi-Fi only"
-                        android:textColor="#FAFAFA"
-                        android:textSize="14.5sp" />
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="1dp"
-                        android:fontFamily="sans-serif"
-                        android:text="Off uses Wi-Fi and mobile data"
-                        android:textColor="#787886"
-                        android:textSize="11.5sp" />
-                </LinearLayout>
+                    android:fontFamily="sans-serif"
+                    android:text="Wi-Fi only"
+                    android:textColor="#FAFAFA"
+                    android:textSize="14.5sp" />
 
                 <com.google.android.material.materialswitch.MaterialSwitch
                     android:id="@+id/switchWifiOnly"
@@ -216,9 +188,9 @@
                             android:fontFamily="sans-serif"
                             android:fontFeatureSettings="tnum"
                             android:maxLines="2"
-                            android:text="Checks GitHub directly"
                             android:textColor="#787886"
-                            android:textSize="12sp" />
+                            android:textSize="12sp"
+                            android:visibility="gone" />
                     </LinearLayout>
 
                     <com.google.android.material.button.MaterialButton

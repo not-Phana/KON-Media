@@ -928,11 +928,13 @@ class MainActivity : AppCompatActivity() {
             else -> "App · v$verName"
         }
 
-        sb.tvAppUpdateMeta.text = appUpdateStatusLine ?: when {
+        val metaText = appUpdateStatusLine ?: when {
             update?.isUpdateAvailable == true && update.notes.isNotBlank() -> update.notes
             update?.isUpdateAvailable == true -> "Tap Update to download"
-            else -> "Checks GitHub directly"
+            else -> ""
         }
+        sb.tvAppUpdateMeta.text = metaText
+        sb.tvAppUpdateMeta.visibility = if (metaText.isBlank()) View.GONE else View.VISIBLE
 
         val metaColor = when {
             isError -> colorDanger

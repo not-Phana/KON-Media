@@ -4,15 +4,4 @@
     <string name="nav_search">Search</string>
     <string name="nav_downloads">Downloads</string>
     <string name="nav_library">Library</string>
-    <string name="action_paste">Paste</string>
-    <string name="action_video">Video</string>
-    <string name="action_audio">Audio</string>
-    <string name="action_download">Download</string>
-    <string name="action_watch">Watch</string>
-    <string name="action_share">Share</string>
-    <string name="action_delete">Delete</string>
-    <string name="action_cancel">Cancel</string>
-    <string name="action_retry">Retry</string>
-    <string name="action_update">Update</string>
-    <string name="filter_all">All</string>
 </resources>
