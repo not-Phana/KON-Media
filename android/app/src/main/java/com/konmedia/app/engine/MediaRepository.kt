@@ -62,8 +62,11 @@ object MediaRepository {
     private val ETA_REGEX = Regex("""\bETA\s+(\d+:\d+(?::\d+)?)""", RegexOption.IGNORE_CASE)
     private val UNSAFE_FILE_CHARS = Regex("""[\\/:*?"<>|\x00-\x1F]+""")
 
+    const val WIFI_WAIT_LABEL = "Waiting for Wi-Fi"
+
     private val cancelledJobs: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
     private val pausedJobs: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
+    private val wifiBlockedJobs: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
     private val activeProcessIds = ConcurrentHashMap<String, String>()
     private val activeHttpConnections = ConcurrentHashMap<String, CopyOnWriteArrayList<HttpURLConnection>>()
 
@@ -434,10 +437,19 @@ object MediaRepository {
         job: DownloadJob,
         onProgress: (DownloadJob) -> Unit
     ): DownloadJob = withContext(Dispatchers.IO) {
+        val appCtx = context.applicationContext
         cancelledJobs.remove(job.id)
         pausedJobs.remove(job.id)
-        val tmpDir = File(context.cacheDir, "kon_tmp/${job.id}")
+        wifiBlockedJobs.remove(job.id)
+        val tmpDir = File(appCtx.cacheDir, "kon_tmp/${job.id}")
         var latestProgress = job.progress.coerceIn(0f, 99f)
+        fun pausedState(): DownloadJob = job.copy(
+            status = DownloadStatus.PAUSED,
+            progress = latestProgress,
+            speedText = if (job.id in wifiBlockedJobs) WIFI_WAIT_LABEL else "",
+            etaText = "",
+            error = null
+        )
         val emitProgress: (DownloadJob) -> Unit = { state ->
             if (state.status == DownloadStatus.DOWNLOADING || state.status == DownloadStatus.MERGING) {
                 latestProgress = maxOf(latestProgress, state.progress.coerceIn(0f, 99.5f))
@@ -455,14 +467,11 @@ object MediaRepository {
             }
             tmpDir.mkdirs()
 
+            if (checkWifiBlocked(appCtx, job.id)) {
+                return@withContext pausedState()
+            }
             if (isPaused(job.id)) {
-                return@withContext job.copy(
-                    status = DownloadStatus.PAUSED,
-                    progress = latestProgress,
-                    speedText = "",
-                    etaText = "",
-                    error = null
-                )
+                return@withContext pausedState()
             }
             if (isCancelled(job.id)) {
                 return@withContext job.copy(
@@ -484,20 +493,14 @@ object MediaRepository {
 
             val directExt = getUrlExtension(job.url)
             val downloadedFile = if (directExt != null && directExt in DIRECT_DOWNLOAD_EXTS) {
-                downloadDirectHttp(job, tmpDir, directExt, isResume, emitProgress)
+                downloadDirectHttp(appCtx, job, tmpDir, directExt, isResume, emitProgress)
             } else {
-                downloadWithYoutubeDl(context, job, tmpDir, isResume, emitProgress)
+                downloadWithYoutubeDl(appCtx, job, tmpDir, isResume, emitProgress)
             }
 
             currentCoroutineContext().ensureActive()
-            if (isPaused(job.id)) {
-                return@withContext job.copy(
-                    status = DownloadStatus.PAUSED,
-                    progress = latestProgress,
-                    speedText = "",
-                    etaText = "",
-                    error = null
-                )
+            if (checkWifiBlocked(appCtx, job.id) || isPaused(job.id)) {
+                return@withContext pausedState()
             }
             if (isCancelled(job.id)) {
                 return@withContext job.copy(
@@ -525,7 +528,7 @@ object MediaRepository {
                     error = null
                 )
             )
-            val savedUri = saveToPublicDownloads(context, downloadedFile, displayName, mimeType)
+            val savedUri = saveToPublicDownloads(appCtx, downloadedFile, displayName, mimeType)
 
             val completed = job.copy(
                 status = DownloadStatus.COMPLETED,
@@ -541,15 +544,9 @@ object MediaRepository {
         } catch (ce: CancellationException) {
             when {
                 isPaused(job.id) -> {
-                    val pausedState = job.copy(
-                        status = DownloadStatus.PAUSED,
-                        progress = latestProgress,
-                        speedText = "",
-                        etaText = "",
-                        error = null
-                    )
-                    emitProgress(pausedState)
-                    pausedState
+                    val state = pausedState()
+                    emitProgress(state)
+                    state
                 }
                 isCancelled(job.id) -> {
                     val cancelledState = job.copy(
@@ -565,13 +562,7 @@ object MediaRepository {
             }
         } catch (t: Throwable) {
             val state = when {
-                isPaused(job.id) -> job.copy(
-                    status = DownloadStatus.PAUSED,
-                    progress = latestProgress,
-                    speedText = "",
-                    etaText = "",
-                    error = null
-                )
+                isPaused(job.id) -> pausedState()
                 isCancelled(job.id) || t is YoutubeDL.CanceledException -> job.copy(
                     status = DownloadStatus.CANCELLED,
                     speedText = "",
@@ -593,6 +584,7 @@ object MediaRepository {
             activeHttpConnections.remove(job.id)?.forEach { runCatching { it.disconnect() } }
             cancelledJobs.remove(job.id)
             pausedJobs.remove(job.id)
+            wifiBlockedJobs.remove(job.id)
             if (!keepTemp) {
                 runCatching { tmpDir.deleteRecursively() }
             }
@@ -600,6 +592,16 @@ object MediaRepository {
     }
 
     fun pause(jobId: String) {
+        wifiBlockedJobs.remove(jobId)
+        pausedJobs.add(jobId)
+        val procId = activeProcessIds.remove(jobId) ?: jobId
+        runCatching { YoutubeDL.getInstance().destroyProcessById(procId) }
+        runCatching { YoutubeDL.getInstance().destroyProcessById(jobId) }
+        activeHttpConnections.remove(jobId)?.forEach { runCatching { it.disconnect() } }
+    }
+
+    fun pauseForWifi(jobId: String) {
+        wifiBlockedJobs.add(jobId)
         pausedJobs.add(jobId)
         val procId = activeProcessIds.remove(jobId) ?: jobId
         runCatching { YoutubeDL.getInstance().destroyProcessById(procId) }
@@ -610,6 +612,7 @@ object MediaRepository {
     fun cancel(jobId: String) {
         cancelledJobs.add(jobId)
         pausedJobs.remove(jobId)
+        wifiBlockedJobs.remove(jobId)
         val procId = activeProcessIds.remove(jobId) ?: jobId
         runCatching { YoutubeDL.getInstance().destroyProcessById(procId) }
         runCatching { YoutubeDL.getInstance().destroyProcessById(jobId) }
@@ -627,13 +630,35 @@ object MediaRepository {
         KonMediaApp.updateEngineReliable(context)
     }
 
+    /**
+     * Strict Wi-Fi-only check (fail-closed):
+     * requires internet capability on Wi-Fi or Ethernet, rejects cellular,
+     * and requires unmetered status so mobile hotspots cannot drain data plans.
+     */
     fun isOnWifi(context: Context): Boolean {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
             ?: return false
         val network = cm.activeNetwork ?: return false
         val caps = cm.getNetworkCapabilities(network) ?: return false
-        return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+        if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) return false
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) return false
+        val isWifiOrEth = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
             caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+        if (!isWifiOrEth) return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+    }
+
+    private fun checkWifiBlocked(context: Context, jobId: String): Boolean {
+        if (AppPrefs(context).wifiOnly && !isOnWifi(context)) {
+            wifiBlockedJobs.add(jobId)
+            pausedJobs.add(jobId)
+            val procId = activeProcessIds.remove(jobId) ?: jobId
+            runCatching { YoutubeDL.getInstance().destroyProcessById(procId) }
+            runCatching { YoutubeDL.getInstance().destroyProcessById(jobId) }
+            activeHttpConnections.remove(jobId)?.forEach { runCatching { it.disconnect() } }
+            return true
+        }
+        return false
     }
 
     fun friendlyError(t: Throwable): String {
@@ -715,7 +740,7 @@ object MediaRepository {
             )
         )
         ensureReady(context)
-        if (isStopped(job.id)) return null
+        if (checkWifiBlocked(context, job.id) || isStopped(job.id)) return null
 
         val ytdlpCacheDir = File(context.cacheDir, "ytdlp_cache").apply { mkdirs() }
         var lastError: Throwable? = null
@@ -725,7 +750,7 @@ object MediaRepository {
         KonMediaApp.beginEngineUse()
         try {
             for (attempt in 0..1) {
-                if (isStopped(job.id)) return null
+                if (checkWifiBlocked(context, job.id) || isStopped(job.id)) return null
                 if (attempt == 1) {
                     val errLower = lastError?.message.orEmpty().lowercase(Locale.US)
                     // Only attempt engine update if error suggests outdated extractor, and cooldown allows
@@ -751,7 +776,7 @@ object MediaRepository {
                             )
                         )
                     }
-                    if (isStopped(job.id)) return null
+                    if (checkWifiBlocked(context, job.id) || isStopped(job.id)) return null
                     if (!isPaused(job.id)) {
                         tmpDir.listFiles()?.forEach { runCatching { it.deleteRecursively() } }
                     }
@@ -759,6 +784,7 @@ object MediaRepository {
 
                 try {
                     return runYoutubeDlOnce(
+                        context = context,
                         job = job,
                         tmpDir = tmpDir,
                         cacheDir = ytdlpCacheDir,
@@ -772,7 +798,7 @@ object MediaRepository {
                 } catch (ce: CancellationException) {
                     throw ce
                 } catch (t: Throwable) {
-                    if (isStopped(job.id) || t is YoutubeDL.CanceledException) throw t
+                    if (checkWifiBlocked(context, job.id) || isStopped(job.id) || t is YoutubeDL.CanceledException) throw t
                     lastError = t
                     val lower = t.message.orEmpty().lowercase(Locale.US)
                     needRemoteEjs = "ejs" in lower || "challenge" in lower || "nsig" in lower || "signature" in lower
@@ -807,6 +833,7 @@ object MediaRepository {
     }
 
     private suspend fun runYoutubeDlOnce(
+        context: Context,
         job: DownloadJob,
         tmpDir: File,
         cacheDir: File,
@@ -881,11 +908,11 @@ object MediaRepository {
         val watchdogTripped = java.util.concurrent.atomic.AtomicBoolean(false)
         val capturedErrors = java.util.Collections.synchronizedList(ArrayList<String>())
 
-        // Kill hung yt-dlp processes instead of letting the bar spin at 0% forever
+        // Kill hung yt-dlp processes and enforce Wi-Fi-only immediately if connectivity changes
         val watchdog = async(Dispatchers.IO) {
             while (true) {
-                kotlinx.coroutines.delay(2_000L)
-                if (isStopped(job.id)) break
+                kotlinx.coroutines.delay(500L)
+                if (checkWifiBlocked(context, job.id) || isStopped(job.id)) break
                 val now = System.currentTimeMillis()
                 val idleMs = now - lastActivityMs.get()
                 val totalMs = now - startedMs
@@ -909,7 +936,7 @@ object MediaRepository {
         try {
             // redirectErrorStream = true so live errors, retries, and stages appear in real time instead of disappearing silently
             YoutubeDL.getInstance().execute(request, procId, true) { progress, etaInSeconds, line ->
-                if (isStopped(job.id)) return@execute
+                if (checkWifiBlocked(context, job.id) || isStopped(job.id)) return@execute
                 val text = line.orEmpty().trim()
                 if (text.isNotEmpty()) {
                     lastActivityMs.set(System.currentTimeMillis())
@@ -1001,6 +1028,7 @@ object MediaRepository {
     }
 
     private fun openFollowedConnection(
+        context: Context,
         jobId: String,
         initialUrl: String,
         method: String = "GET",
@@ -1011,7 +1039,9 @@ object MediaRepository {
         val conns = activeHttpConnections.computeIfAbsent(jobId) { CopyOnWriteArrayList() }
 
         while (true) {
-            if (isStopped(jobId)) throw CancellationException("Stopped")
+            if (checkWifiBlocked(context, jobId) || isStopped(jobId)) {
+                throw CancellationException("Stopped")
+            }
             val nextConn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
                 requestMethod = method
                 connectTimeout = 12_000
@@ -1040,6 +1070,7 @@ object MediaRepository {
     }
 
     private suspend fun downloadDirectHttp(
+        context: Context,
         job: DownloadJob,
         tmpDir: File,
         ext: String,
@@ -1054,7 +1085,7 @@ object MediaRepository {
         try {
             // Probe final URL, file size, and HTTP Range support
             val (resolvedUrl, supportsRange, totalBytes) = try {
-                val (finalUrl, probeConn) = openFollowedConnection(job.id, job.url, method = "HEAD")
+                val (finalUrl, probeConn) = openFollowedConnection(context, job.id, job.url, method = "HEAD")
                 try {
                     if (probeConn.responseCode in 200..299) {
                         val acceptRanges = probeConn.getHeaderField("Accept-Ranges").orEmpty()
@@ -1072,18 +1103,20 @@ object MediaRepository {
                 Triple(job.url, false, -1L)
             }
 
-            if (isStopped(job.id)) throw CancellationException("Stopped")
+            if (checkWifiBlocked(context, job.id) || isStopped(job.id)) {
+                throw CancellationException("Stopped")
+            }
 
             if (supportsRange && totalBytes >= PARALLEL_HTTP_MIN_BYTES) {
                 return try {
-                    downloadDirectParallel(job, resolvedUrl, totalBytes, outFile, stateFile, isResume, onProgress)
+                    downloadDirectParallel(context, job, resolvedUrl, totalBytes, outFile, stateFile, isResume, onProgress)
                 } catch (ce: CancellationException) {
                     throw ce
                 } catch (t: Throwable) {
-                    if (isStopped(job.id)) throw t
+                    if (checkWifiBlocked(context, job.id) || isStopped(job.id)) throw t
                     runCatching { outFile.delete() }
                     runCatching { stateFile.delete() }
-                    downloadDirectSingle(job, resolvedUrl, outFile, onProgress)
+                    downloadDirectSingle(context, job, resolvedUrl, outFile, onProgress)
                 }
             }
 
@@ -1092,21 +1125,21 @@ object MediaRepository {
                 val savedState = readParallelState(stateFile)
                 if (savedState != null && outFile.exists() && outFile.length() == savedState.first) {
                     return try {
-                        downloadDirectParallel(job, resolvedUrl, savedState.first, outFile, stateFile, true, onProgress)
+                        downloadDirectParallel(context, job, resolvedUrl, savedState.first, outFile, stateFile, true, onProgress)
                     } catch (ce: CancellationException) {
                         throw ce
                     } catch (t: Throwable) {
-                        if (isStopped(job.id)) throw t
+                        if (checkWifiBlocked(context, job.id) || isStopped(job.id)) throw t
                         runCatching { outFile.delete() }
                         runCatching { stateFile.delete() }
-                        downloadDirectSingle(job, resolvedUrl, outFile, onProgress)
+                        downloadDirectSingle(context, job, resolvedUrl, outFile, onProgress)
                     }
                 }
                 runCatching { outFile.delete() }
                 runCatching { stateFile.delete() }
             }
 
-            return downloadDirectSingle(job, resolvedUrl, outFile, onProgress)
+            return downloadDirectSingle(context, job, resolvedUrl, outFile, onProgress)
         } finally {
             activeHttpConnections.remove(job.id)?.forEach { runCatching { it.disconnect() } }
         }
@@ -1144,6 +1177,7 @@ object MediaRepository {
     }
 
     private suspend fun downloadDirectParallel(
+        context: Context,
         job: DownloadJob,
         url: String,
         totalBytes: Long,
@@ -1195,7 +1229,7 @@ object MediaRepository {
                     var partDone = partOffsets.get(idx)
                     val resumeStart = start + partDone
                     if (resumeStart > end) return@async
-                    val (_, partConn) = openFollowedConnection(job.id, url, rangeHeader = "bytes=$resumeStart-$end")
+                    val (_, partConn) = openFollowedConnection(context, job.id, url, rangeHeader = "bytes=$resumeStart-$end")
                     try {
                         if (partConn.responseCode != HttpURLConnection.HTTP_PARTIAL) {
                             throw IllegalStateException("Range unsupported (${partConn.responseCode})")
@@ -1206,7 +1240,9 @@ object MediaRepository {
                                 val buffer = ByteArray(STREAM_BUFFER_BYTES)
                                 while (true) {
                                     currentCoroutineContext().ensureActive()
-                                    if (isStopped(job.id)) throw CancellationException("Stopped")
+                                    if (checkWifiBlocked(context, job.id) || isStopped(job.id)) {
+                                        throw CancellationException("Stopped")
+                                    }
                                     val read = input.read(buffer)
                                     if (read <= 0) break
                                     raf.write(buffer, 0, read)
@@ -1264,6 +1300,7 @@ object MediaRepository {
     }
 
     private suspend fun downloadDirectSingle(
+        context: Context,
         job: DownloadJob,
         url: String,
         outFile: File,
@@ -1271,6 +1308,7 @@ object MediaRepository {
     ): File {
         var existingBytes = if (outFile.exists()) outFile.length() else 0L
         var (_, conn) = openFollowedConnection(
+            context = context,
             jobId = job.id,
             initialUrl = url,
             rangeHeader = if (existingBytes > 0L) "bytes=$existingBytes-" else null
@@ -1281,7 +1319,7 @@ object MediaRepository {
                 runCatching { conn.disconnect() }
                 runCatching { outFile.delete() }
                 existingBytes = 0L
-                val fresh = openFollowedConnection(jobId = job.id, initialUrl = url)
+                val fresh = openFollowedConnection(context = context, jobId = job.id, initialUrl = url)
                 conn = fresh.second
             }
 
@@ -1312,7 +1350,7 @@ object MediaRepository {
                     val buffer = ByteArray(STREAM_BUFFER_BYTES)
                     while (true) {
                         currentCoroutineContext().ensureActive()
-                        if (isStopped(job.id)) {
+                        if (checkWifiBlocked(context, job.id) || isStopped(job.id)) {
                             throw CancellationException("Stopped")
                         }
                         val read = input.read(buffer)

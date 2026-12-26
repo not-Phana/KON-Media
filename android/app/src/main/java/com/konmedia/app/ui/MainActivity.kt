@@ -753,6 +753,12 @@ class MainActivity : AppCompatActivity() {
         sheetBinding.switchWifiOnly.isChecked = prefs.wifiOnly
         sheetBinding.switchWifiOnly.setOnCheckedChangeListener { _, checked ->
             prefs.wifiOnly = checked
+            if (checked) {
+                DownloadService.enforceWifiPolicy(this)
+                if (!MediaRepository.isOnWifi(this)) {
+                    Toast.makeText(this, "Wi-Fi only on — waiting for Wi-Fi", Toast.LENGTH_SHORT).show()
+                }
+            }
         }
 
         val installedVer = KonMediaApp.getEngineVersion(this)
@@ -771,6 +777,12 @@ class MainActivity : AppCompatActivity() {
         }
 
         sheetBinding.btnUpdateEngine.setOnClickListener {
+            if (prefs.wifiOnly && !MediaRepository.isOnWifi(this)) {
+                sheetBinding.tvUpdateStatus.text = "Wi-Fi only — connect to Wi-Fi"
+                sheetBinding.tvUpdateStatus.setTextColor(colorAccent)
+                Toast.makeText(this, "Wi-Fi only — connect to Wi-Fi", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
             sheetBinding.btnUpdateEngine.isEnabled = false
             sheetBinding.tvUpdateStatus.text = "Checking…"
             sheetBinding.tvUpdateStatus.setTextColor(colorAccent)
@@ -852,10 +864,18 @@ class MainActivity : AppCompatActivity() {
                 if (info.isUpdateAvailable) {
                     availableAppUpdate = info
                     binding.viewUpdateDot.visibility = View.VISIBLE
-                    appUpdateStatusLine = "Found v${info.remoteVersionName} — downloading…"
-                    isAppUpdateBusy = false
-                    refreshSettingsAppUpdateUi()
-                    startAppUpdateDownload(info)
+                    if (prefs.wifiOnly && !MediaRepository.isOnWifi(this@MainActivity)) {
+                        appUpdateStatusLine = "v${info.remoteVersionName} ready — connect to Wi-Fi"
+                        isAppUpdateBusy = false
+                        appUpdateProgressPct = 0
+                        refreshSettingsAppUpdateUi()
+                        Toast.makeText(this@MainActivity, "Wi-Fi only — connect to Wi-Fi", Toast.LENGTH_SHORT).show()
+                    } else {
+                        appUpdateStatusLine = "Found v${info.remoteVersionName} — downloading…"
+                        isAppUpdateBusy = false
+                        refreshSettingsAppUpdateUi()
+                        startAppUpdateDownload(info)
+                    }
                 } else {
                     availableAppUpdate = null
                     binding.viewUpdateDot.visibility = View.GONE
@@ -874,6 +894,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startAppUpdateDownload(info: AppUpdateInfo) {
+        if (prefs.wifiOnly && !MediaRepository.isOnWifi(this)) {
+            appUpdateStatusLine = "v${info.remoteVersionName} ready — connect to Wi-Fi"
+            appUpdateProgressPct = 0
+            refreshSettingsAppUpdateUi()
+            Toast.makeText(this, "Wi-Fi only — connect to Wi-Fi", Toast.LENGTH_SHORT).show()
+            return
+        }
         isAppUpdateBusy = true
         appUpdateProgressPct = 0
         appUpdateStatusLine = "Downloading v${info.remoteVersionName}…"

@@ -118,9 +118,14 @@ class KonMediaApp : Application() {
             }.getOrNull()?.takeIf { it.isNotBlank() }
         }
 
-        /** Auto-update yt-dlp safely without stalling active downloads or repeating recent checks. */
+        /** Auto-update yt-dlp safely without stalling active downloads, repeating recent checks, or using mobile data under Wi-Fi only. */
         fun updateEngineIfStale(ctx: Context, force: Boolean = false): String? {
             val appCtx = ctx.applicationContext
+            if (com.konmedia.app.engine.AppPrefs(appCtx).wifiOnly &&
+                !com.konmedia.app.engine.MediaRepository.isOnWifi(appCtx)
+            ) {
+                return null
+            }
             if (!ensureEngineReady(appCtx)) return null
             if (!force && activeDownloads.get() > 0) return null
             val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -138,6 +143,11 @@ class KonMediaApp : Application() {
          */
         fun updateEngineReliable(ctx: Context): String {
             val appCtx = ctx.applicationContext
+            if (com.konmedia.app.engine.AppPrefs(appCtx).wifiOnly &&
+                !com.konmedia.app.engine.MediaRepository.isOnWifi(appCtx)
+            ) {
+                throw IllegalStateException("Wi-Fi only — connect to Wi-Fi")
+            }
             if (!ensureEngineReady(appCtx)) {
                 throw IllegalStateException("Engine not ready")
             }
@@ -152,6 +162,12 @@ class KonMediaApp : Application() {
                 if (directResult.isSuccess) {
                     prefs.edit().putLong(KEY_LAST_UPDATE_MS, System.currentTimeMillis()).apply()
                     return directResult.getOrThrow()
+                }
+
+                if (com.konmedia.app.engine.AppPrefs(appCtx).wifiOnly &&
+                    !com.konmedia.app.engine.MediaRepository.isOnWifi(appCtx)
+                ) {
+                    throw IllegalStateException("Wi-Fi only — connect to Wi-Fi")
                 }
 
                 // Attempt 2: Built-in YoutubeDLUpdater fallback
@@ -215,9 +231,26 @@ class KonMediaApp : Application() {
                     return "Up to date · $resolvedTag"
                 }
 
+                if (com.konmedia.app.engine.AppPrefs(ctx).wifiOnly &&
+                    !com.konmedia.app.engine.MediaRepository.isOnWifi(ctx)
+                ) {
+                    throw IllegalStateException("Wi-Fi only — connect to Wi-Fi")
+                }
+
                 conn!!.inputStream.use { input ->
                     FileOutputStream(tmpFile).use { output ->
-                        input.copyTo(output, bufferSize = 128 * 1024)
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            if (com.konmedia.app.engine.AppPrefs(ctx).wifiOnly &&
+                                !com.konmedia.app.engine.MediaRepository.isOnWifi(ctx)
+                            ) {
+                                throw IllegalStateException("Wi-Fi only — connect to Wi-Fi")
+                            }
+                            val read = input.read(buffer)
+                            if (read <= 0) break
+                            output.write(buffer, 0, read)
+                        }
+                        output.flush()
                     }
                 }
 

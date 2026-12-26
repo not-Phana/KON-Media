@@ -160,6 +160,9 @@ object AppUpdater {
         for (url in urls) {
             var conn: HttpURLConnection? = null
             try {
+                if (AppPrefs(ctx).wifiOnly && !MediaRepository.isOnWifi(ctx)) {
+                    throw IllegalStateException("Wi-Fi only — connect to Wi-Fi")
+                }
                 runCatching { tmpFile.delete() }
                 conn = openFollowingRedirects(url, connectTimeoutMs = 12_000, readTimeoutMs = 45_000)
                 val headerLength = conn.contentLengthLong
@@ -177,6 +180,9 @@ object AppUpdater {
                 conn.inputStream.use { input ->
                     FileOutputStream(tmpFile).use { output ->
                         while (true) {
+                            if (AppPrefs(ctx).wifiOnly && !MediaRepository.isOnWifi(ctx)) {
+                                throw IllegalStateException("Wi-Fi only — connect to Wi-Fi")
+                            }
                             val read = input.read(buffer)
                             if (read <= 0) break
                             output.write(buffer, 0, read)

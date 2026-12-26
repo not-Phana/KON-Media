@@ -16,6 +16,7 @@ import com.konmedia.app.engine.DownloadJob
 import com.konmedia.app.engine.DownloadStatus
 import com.konmedia.app.engine.ImageCache
 import com.konmedia.app.engine.LocalMediaItem
+import com.konmedia.app.engine.MediaRepository
 import com.konmedia.app.engine.SearchResult
 import com.konmedia.app.engine.formatDuration
 import com.konmedia.app.engine.formatSize
@@ -222,7 +223,8 @@ class DownloadJobAdapter(
 
             DownloadStatus.PAUSED -> {
                 val amber = Color.parseColor("#F59E0B")
-                b.tvJobStatus.text = "Paused"
+                val waitingForWifi = job.speedText == MediaRepository.WIFI_WAIT_LABEL
+                b.tvJobStatus.text = if (waitingForWifi) MediaRepository.WIFI_WAIT_LABEL else "Paused"
                 b.tvJobStatus.setTextColor(amber)
                 if (pctFloat >= 0.2f) {
                     b.tvJobPercent.text = "$pctInt%"
@@ -235,7 +237,7 @@ class DownloadJobAdapter(
                 b.progressJob.isIndeterminate = false
                 b.progressJob.setProgressCompat(barValue, false)
                 b.progressJob.setIndicatorColor(amber)
-                b.tvJobStats.text = "Tap Resume to continue"
+                b.tvJobStats.text = if (waitingForWifi) "Connect to Wi-Fi to resume" else "Tap Resume to continue"
                 showActions(b, pause = false, resume = true, cancel = true, retry = false, watch = false, dismiss = false)
             }
 
