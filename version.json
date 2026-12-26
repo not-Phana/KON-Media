@@ -1,0 +1,11 @@
+{
+  "versionCode": 16,
+  "versionName": "1.14.0",
+  "arm64Url": "https://github.com/not-Phana/KON-Media/raw/apk/KON-Media-arm64.apk",
+  "armv7Url": "https://github.com/not-Phana/KON-Media/raw/apk/KON-Media-armv7.apk",
+  "arm64Size": 61761650,
+  "armv7Size": 55108834,
+  "arm64Sha256": "3295335858bae4c6963e968e970ed4e6e2521d2063231192cbe6807c24f62f99",
+  "armv7Sha256": "39abbf96f08c1d562a2af085f40ed715f9aa1821af1bd8a5a8f8fc3c516f637f",
+  "notes": "Real Pause and Resume for downloads: pauses active yt-dlp and direct HTTP downloads, keeps partial files (.part and HTTP Range/multi-part offsets), adds Resume/Pause controls on cards and notifications, and cleans up temp files on Cancel."
+}
