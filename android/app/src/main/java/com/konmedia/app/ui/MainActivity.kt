@@ -447,6 +447,14 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupDownloadsTab() {
         downloadAdapter = DownloadJobAdapter(
+            onPause = { job -> DownloadService.pause(this, job.id) },
+            onResume = { job ->
+                if (prefs.wifiOnly && !MediaRepository.isOnWifi(this)) {
+                    Toast.makeText(this, "Wi-Fi only", Toast.LENGTH_SHORT).show()
+                } else {
+                    DownloadService.resume(this, job.id)
+                }
+            },
             onCancel = { job -> DownloadService.cancel(this, job.id) },
             onRetry = { job ->
                 if (prefs.wifiOnly && !MediaRepository.isOnWifi(this)) {

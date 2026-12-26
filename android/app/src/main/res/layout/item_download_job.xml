@@ -163,6 +163,43 @@
                 android:textSize="12sp" />
 
             <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnJobPause"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="wrap_content"
+                android:layout_height="30dp"
+                android:layout_marginEnd="6dp"
+                android:fontFamily="sans-serif-medium"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:paddingHorizontal="12dp"
+                android:text="Pause"
+                android:textAllCaps="false"
+                android:textColor="#FAFAFA"
+                android:textSize="11.5sp"
+                app:cornerRadius="15dp"
+                app:strokeColor="#32323E"
+                app:strokeWidth="1dp" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnJobResume"
+                style="@style/Widget.Material3.Button"
+                android:layout_width="wrap_content"
+                android:layout_height="30dp"
+                android:layout_marginEnd="6dp"
+                android:fontFamily="sans-serif-medium"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:paddingHorizontal="14dp"
+                android:text="Resume"
+                android:textAllCaps="false"
+                android:textColor="#050507"
+                android:textSize="11.5sp"
+                app:backgroundTint="#FAFAFA"
+                app:cornerRadius="15dp" />
+
+            <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnJobCancel"
                 style="@style/Widget.Material3.Button.OutlinedButton"
                 android:layout_width="wrap_content"

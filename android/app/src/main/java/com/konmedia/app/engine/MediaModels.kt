@@ -36,6 +36,7 @@ data class MediaInfo(
 enum class DownloadStatus {
     QUEUED,
     DOWNLOADING,
+    PAUSED,
     MERGING,
     COMPLETED,
     FAILED,

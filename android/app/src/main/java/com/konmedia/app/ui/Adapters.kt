@@ -85,6 +85,8 @@ class SearchResultAdapter(
 }
 
 class DownloadJobAdapter(
+    private val onPause: (DownloadJob) -> Unit,
+    private val onResume: (DownloadJob) -> Unit,
     private val onCancel: (DownloadJob) -> Unit,
     private val onRetry: (DownloadJob) -> Unit,
     private val onWatch: (DownloadJob) -> Unit,
@@ -101,6 +103,8 @@ class DownloadJobAdapter(
             LayoutInflater.from(parent.context), parent, false
         )
         KonMotion.attachPressBounce(
+            binding.btnJobPause,
+            binding.btnJobResume,
             binding.btnJobCancel,
             binding.btnJobRetry,
             binding.btnJobWatch,
@@ -153,14 +157,25 @@ class DownloadJobAdapter(
 
         when (job.status) {
             DownloadStatus.QUEUED -> {
-                b.tvJobStatus.text = "Queued"
-                b.tvJobStatus.setTextColor(COLOR_MUTED)
-                b.tvJobPercent.visibility = View.GONE
+                val resuming = job.speedText.isNotBlank() && pctFloat >= 0.2f
+                b.tvJobStatus.text = if (job.speedText.isNotBlank()) job.speedText else "Queued"
+                b.tvJobStatus.setTextColor(if (resuming) COLOR_PRIMARY else COLOR_MUTED)
+                if (resuming) {
+                    b.tvJobPercent.text = "$pctInt%"
+                    b.tvJobPercent.setTextColor(COLOR_PRIMARY)
+                    b.tvJobPercent.visibility = View.VISIBLE
+                    b.progressJob.isIndeterminate = false
+                    b.progressJob.setProgressCompat(barValue, false)
+                    b.progressJob.setIndicatorColor(COLOR_PRIMARY)
+                    b.tvJobStats.text = "Picking up where it left off"
+                } else {
+                    b.tvJobPercent.visibility = View.GONE
+                    if (!b.progressJob.isIndeterminate) b.progressJob.isIndeterminate = true
+                    b.progressJob.setIndicatorColor(COLOR_ACCENT)
+                    b.tvJobStats.text = "Up next"
+                }
                 b.tvJobSpeed.visibility = View.GONE
-                if (!b.progressJob.isIndeterminate) b.progressJob.isIndeterminate = true
-                b.progressJob.setIndicatorColor(COLOR_ACCENT)
-                b.tvJobStats.text = "Up next"
-                showActions(b, cancel = true, retry = false, watch = false, dismiss = false)
+                showActions(b, pause = false, resume = false, cancel = true, retry = false, watch = false, dismiss = false)
             }
 
             DownloadStatus.DOWNLOADING -> {
@@ -174,7 +189,8 @@ class DownloadJobAdapter(
                     b.progressJob.setIndicatorColor(COLOR_ACCENT)
                     b.tvJobStats.text = "Getting fastest link"
                 } else {
-                    b.tvJobStatus.text = "Downloading"
+                    val isResuming = job.speedText == "Resuming…"
+                    b.tvJobStatus.text = if (isResuming) "Resuming…" else "Downloading"
                     b.tvJobStatus.setTextColor(COLOR_PRIMARY)
                     b.tvJobPercent.text = if (pctFloat < 10f && pctFloat % 1f != 0f) {
                         String.format(Locale.US, "%.1f%%", pctFloat)
@@ -195,9 +211,32 @@ class DownloadJobAdapter(
                     } else {
                         b.tvJobSpeed.visibility = View.GONE
                     }
-                    b.tvJobStats.text = if (job.etaText.isNotBlank()) "${job.etaText} left" else "Moving…"
+                    b.tvJobStats.text = when {
+                        job.etaText.isNotBlank() -> "${job.etaText} left"
+                        isResuming -> "Picking up where it left off"
+                        else -> "Moving…"
+                    }
                 }
-                showActions(b, cancel = true, retry = false, watch = false, dismiss = false)
+                showActions(b, pause = true, resume = false, cancel = true, retry = false, watch = false, dismiss = false)
+            }
+
+            DownloadStatus.PAUSED -> {
+                val amber = Color.parseColor("#F59E0B")
+                b.tvJobStatus.text = "Paused"
+                b.tvJobStatus.setTextColor(amber)
+                if (pctFloat >= 0.2f) {
+                    b.tvJobPercent.text = "$pctInt%"
+                    b.tvJobPercent.setTextColor(amber)
+                    b.tvJobPercent.visibility = View.VISIBLE
+                } else {
+                    b.tvJobPercent.visibility = View.GONE
+                }
+                b.tvJobSpeed.visibility = View.GONE
+                b.progressJob.isIndeterminate = false
+                b.progressJob.setProgressCompat(barValue, false)
+                b.progressJob.setIndicatorColor(amber)
+                b.tvJobStats.text = "Tap Resume to continue"
+                showActions(b, pause = false, resume = true, cancel = true, retry = false, watch = false, dismiss = false)
             }
 
             DownloadStatus.MERGING -> {
@@ -209,8 +248,8 @@ class DownloadJobAdapter(
                 b.tvJobSpeed.visibility = View.GONE
                 if (!b.progressJob.isIndeterminate) b.progressJob.isIndeterminate = true
                 b.progressJob.setIndicatorColor(COLOR_SUCCESS)
-                b.tvJobStats.text = "Saving video…"
-                showActions(b, cancel = true, retry = false, watch = false, dismiss = false)
+                b.tvJobStats.text = if (job.speedText.isNotBlank()) job.speedText else "Saving video…"
+                showActions(b, pause = false, resume = false, cancel = true, retry = false, watch = false, dismiss = false)
             }
 
             DownloadStatus.COMPLETED -> {
@@ -227,6 +266,8 @@ class DownloadJobAdapter(
                 val canWatch = job.outputUri != null
                 showActions(
                     b,
+                    pause = false,
+                    resume = false,
                     cancel = false,
                     retry = false,
                     watch = canWatch,
@@ -253,7 +294,7 @@ class DownloadJobAdapter(
                 b.progressJob.setProgressCompat(barValue, false)
                 b.progressJob.setIndicatorColor(COLOR_DANGER)
                 b.tvJobStats.text = job.error?.takeIf { it.isNotBlank() } ?: "Error"
-                showActions(b, cancel = false, retry = true, watch = false, dismiss = true)
+                showActions(b, pause = false, resume = false, cancel = false, retry = true, watch = false, dismiss = true)
             }
 
             DownloadStatus.CANCELLED -> {
@@ -265,10 +306,12 @@ class DownloadJobAdapter(
                 b.progressJob.setProgressCompat(barValue, false)
                 b.progressJob.setIndicatorColor(COLOR_STOPPED)
                 b.tvJobStats.text = ""
-                showActions(b, cancel = false, retry = true, watch = false, dismiss = true)
+                showActions(b, pause = false, resume = false, cancel = false, retry = true, watch = false, dismiss = true)
             }
         }
 
+        b.btnJobPause.setOnClickListener { onPause(job) }
+        b.btnJobResume.setOnClickListener { onResume(job) }
         b.btnJobCancel.setOnClickListener { onCancel(job) }
         b.btnJobRetry.setOnClickListener { onRetry(job) }
         b.btnJobWatch.setOnClickListener { onWatch(job) }
@@ -277,11 +320,15 @@ class DownloadJobAdapter(
 
     private fun showActions(
         b: ItemDownloadJobBinding,
+        pause: Boolean,
+        resume: Boolean,
         cancel: Boolean,
         retry: Boolean,
         watch: Boolean,
         dismiss: Boolean
     ) {
+        b.btnJobPause.visibility = if (pause) View.VISIBLE else View.GONE
+        b.btnJobResume.visibility = if (resume) View.VISIBLE else View.GONE
         b.btnJobCancel.visibility = if (cancel) View.VISIBLE else View.GONE
         b.btnJobRetry.visibility = if (retry) View.VISIBLE else View.GONE
         b.btnJobWatch.visibility = if (watch) View.VISIBLE else View.GONE

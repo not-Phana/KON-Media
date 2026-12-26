@@ -63,6 +63,7 @@ object MediaRepository {
     private val UNSAFE_FILE_CHARS = Regex("""[\\/:*?"<>|\x00-\x1F]+""")
 
     private val cancelledJobs: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
+    private val pausedJobs: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
     private val activeProcessIds = ConcurrentHashMap<String, String>()
     private val activeHttpConnections = ConcurrentHashMap<String, CopyOnWriteArrayList<HttpURLConnection>>()
 
@@ -434,11 +435,35 @@ object MediaRepository {
         onProgress: (DownloadJob) -> Unit
     ): DownloadJob = withContext(Dispatchers.IO) {
         cancelledJobs.remove(job.id)
+        pausedJobs.remove(job.id)
         val tmpDir = File(context.cacheDir, "kon_tmp/${job.id}")
+        var latestProgress = job.progress.coerceIn(0f, 99f)
+        val emitProgress: (DownloadJob) -> Unit = { state ->
+            if (state.status == DownloadStatus.DOWNLOADING || state.status == DownloadStatus.MERGING) {
+                latestProgress = maxOf(latestProgress, state.progress.coerceIn(0f, 99.5f))
+                if (!isStopped(job.id)) {
+                    onProgress(state.copy(progress = latestProgress))
+                }
+            } else {
+                onProgress(state)
+            }
+        }
         try {
-            if (tmpDir.exists()) tmpDir.deleteRecursively()
+            val isResume = job.progress > 0f && tmpDir.exists()
+            if (!isResume && tmpDir.exists()) {
+                tmpDir.deleteRecursively()
+            }
             tmpDir.mkdirs()
 
+            if (isPaused(job.id)) {
+                return@withContext job.copy(
+                    status = DownloadStatus.PAUSED,
+                    progress = latestProgress,
+                    speedText = "",
+                    etaText = "",
+                    error = null
+                )
+            }
             if (isCancelled(job.id)) {
                 return@withContext job.copy(
                     status = DownloadStatus.CANCELLED,
@@ -450,21 +475,30 @@ object MediaRepository {
 
             val startState = job.copy(
                 status = DownloadStatus.DOWNLOADING,
-                progress = 0f,
-                speedText = "",
+                progress = latestProgress,
+                speedText = if (isResume) "Resuming…" else "",
                 etaText = "",
                 error = null
             )
-            onProgress(startState)
+            emitProgress(startState)
 
             val directExt = getUrlExtension(job.url)
             val downloadedFile = if (directExt != null && directExt in DIRECT_DOWNLOAD_EXTS) {
-                downloadDirectHttp(job, tmpDir, directExt, onProgress)
+                downloadDirectHttp(job, tmpDir, directExt, isResume, emitProgress)
             } else {
-                downloadWithYoutubeDl(context, job, tmpDir, onProgress)
+                downloadWithYoutubeDl(context, job, tmpDir, isResume, emitProgress)
             }
 
             currentCoroutineContext().ensureActive()
+            if (isPaused(job.id)) {
+                return@withContext job.copy(
+                    status = DownloadStatus.PAUSED,
+                    progress = latestProgress,
+                    speedText = "",
+                    etaText = "",
+                    error = null
+                )
+            }
             if (isCancelled(job.id)) {
                 return@withContext job.copy(
                     status = DownloadStatus.CANCELLED,
@@ -482,10 +516,10 @@ object MediaRepository {
             val displayName = buildSafeFilename(job.title, finalExt)
             val mimeType = resolveMimeType(finalExt, job.format.isAudio)
 
-            onProgress(
+            emitProgress(
                 job.copy(
                     status = DownloadStatus.MERGING,
-                    progress = 99f,
+                    progress = maxOf(latestProgress, 99f),
                     speedText = "Saving to phone…",
                     etaText = "",
                     error = null
@@ -502,54 +536,91 @@ object MediaRepository {
                 outputName = displayName,
                 error = null
             )
-            onProgress(completed)
+            emitProgress(completed)
             completed
         } catch (ce: CancellationException) {
-            if (isCancelled(job.id)) {
-                val cancelledState = job.copy(
-                    status = DownloadStatus.CANCELLED,
-                    speedText = "",
-                    etaText = "",
-                    error = null
-                )
-                onProgress(cancelledState)
-                cancelledState
-            } else {
-                throw ce
+            when {
+                isPaused(job.id) -> {
+                    val pausedState = job.copy(
+                        status = DownloadStatus.PAUSED,
+                        progress = latestProgress,
+                        speedText = "",
+                        etaText = "",
+                        error = null
+                    )
+                    emitProgress(pausedState)
+                    pausedState
+                }
+                isCancelled(job.id) -> {
+                    val cancelledState = job.copy(
+                        status = DownloadStatus.CANCELLED,
+                        speedText = "",
+                        etaText = "",
+                        error = null
+                    )
+                    emitProgress(cancelledState)
+                    cancelledState
+                }
+                else -> throw ce
             }
         } catch (t: Throwable) {
-            val canceled = isCancelled(job.id) || t is YoutubeDL.CanceledException
-            val state = if (canceled) {
-                job.copy(
+            val state = when {
+                isPaused(job.id) -> job.copy(
+                    status = DownloadStatus.PAUSED,
+                    progress = latestProgress,
+                    speedText = "",
+                    etaText = "",
+                    error = null
+                )
+                isCancelled(job.id) || t is YoutubeDL.CanceledException -> job.copy(
                     status = DownloadStatus.CANCELLED,
                     speedText = "",
                     etaText = "",
                     error = null
                 )
-            } else {
-                job.copy(
+                else -> job.copy(
                     status = DownloadStatus.FAILED,
                     speedText = "",
                     etaText = "",
                     error = friendlyError(t)
                 )
             }
-            onProgress(state)
+            emitProgress(state)
             state
         } finally {
+            val keepTemp = isPaused(job.id)
             activeProcessIds.remove(job.id)
             activeHttpConnections.remove(job.id)?.forEach { runCatching { it.disconnect() } }
             cancelledJobs.remove(job.id)
-            runCatching { tmpDir.deleteRecursively() }
+            pausedJobs.remove(job.id)
+            if (!keepTemp) {
+                runCatching { tmpDir.deleteRecursively() }
+            }
         }
     }
 
-    fun cancel(jobId: String) {
-        cancelledJobs.add(jobId)
+    fun pause(jobId: String) {
+        pausedJobs.add(jobId)
         val procId = activeProcessIds.remove(jobId) ?: jobId
         runCatching { YoutubeDL.getInstance().destroyProcessById(procId) }
         runCatching { YoutubeDL.getInstance().destroyProcessById(jobId) }
         activeHttpConnections.remove(jobId)?.forEach { runCatching { it.disconnect() } }
+    }
+
+    fun cancel(jobId: String) {
+        cancelledJobs.add(jobId)
+        pausedJobs.remove(jobId)
+        val procId = activeProcessIds.remove(jobId) ?: jobId
+        runCatching { YoutubeDL.getInstance().destroyProcessById(procId) }
+        runCatching { YoutubeDL.getInstance().destroyProcessById(jobId) }
+        activeHttpConnections.remove(jobId)?.forEach { runCatching { it.disconnect() } }
+    }
+
+    fun discardTemp(context: Context, jobId: String) {
+        runCatching {
+            val tmpDir = File(context.applicationContext.cacheDir, "kon_tmp/$jobId")
+            if (tmpDir.exists()) tmpDir.deleteRecursively()
+        }
     }
 
     suspend fun updateEngine(context: Context): String = withContext(Dispatchers.IO) {
@@ -630,19 +701,21 @@ object MediaRepository {
         context: Context,
         job: DownloadJob,
         tmpDir: File,
+        isResume: Boolean,
         onProgress: (DownloadJob) -> Unit
     ): File? {
+        val resumePct = job.progress.coerceIn(0f, 99f)
         onProgress(
             job.copy(
                 status = DownloadStatus.DOWNLOADING,
-                progress = 0f,
-                speedText = "Starting engine…",
+                progress = resumePct,
+                speedText = if (isResume) "Resuming…" else "Starting engine…",
                 etaText = "",
                 error = null
             )
         )
         ensureReady(context)
-        if (isCancelled(job.id)) return null
+        if (isStopped(job.id)) return null
 
         val ytdlpCacheDir = File(context.cacheDir, "ytdlp_cache").apply { mkdirs() }
         var lastError: Throwable? = null
@@ -652,7 +725,7 @@ object MediaRepository {
         KonMediaApp.beginEngineUse()
         try {
             for (attempt in 0..1) {
-                if (isCancelled(job.id)) return null
+                if (isStopped(job.id)) return null
                 if (attempt == 1) {
                     val errLower = lastError?.message.orEmpty().lowercase(Locale.US)
                     // Only attempt engine update if error suggests outdated extractor, and cooldown allows
@@ -660,7 +733,7 @@ object MediaRepository {
                         onProgress(
                             job.copy(
                                 status = DownloadStatus.DOWNLOADING,
-                                progress = 0f,
+                                progress = resumePct,
                                 speedText = "Switching method…",
                                 etaText = "",
                                 error = null
@@ -671,15 +744,17 @@ object MediaRepository {
                         onProgress(
                             job.copy(
                                 status = DownloadStatus.DOWNLOADING,
-                                progress = 0f,
+                                progress = resumePct,
                                 speedText = "Retrying stream…",
                                 etaText = "",
                                 error = null
                             )
                         )
                     }
-                    if (isCancelled(job.id)) return null
-                    tmpDir.listFiles()?.forEach { runCatching { it.deleteRecursively() } }
+                    if (isStopped(job.id)) return null
+                    if (!isPaused(job.id)) {
+                        tmpDir.listFiles()?.forEach { runCatching { it.deleteRecursively() } }
+                    }
                 }
 
                 try {
@@ -691,12 +766,13 @@ object MediaRepository {
                         useFallbackFormat = attempt == 1,
                         enableRemoteEjs = needRemoteEjs,
                         attempt = attempt,
+                        isResume = isResume && attempt == 0,
                         onProgress = onProgress
                     )
                 } catch (ce: CancellationException) {
                     throw ce
                 } catch (t: Throwable) {
-                    if (isCancelled(job.id) || t is YoutubeDL.CanceledException) throw t
+                    if (isStopped(job.id) || t is YoutubeDL.CanceledException) throw t
                     lastError = t
                     val lower = t.message.orEmpty().lowercase(Locale.US)
                     needRemoteEjs = "ejs" in lower || "challenge" in lower || "nsig" in lower || "signature" in lower
@@ -738,6 +814,7 @@ object MediaRepository {
         useFallbackFormat: Boolean,
         enableRemoteEjs: Boolean,
         attempt: Int,
+        isResume: Boolean,
         onProgress: (DownloadJob) -> Unit
     ): File? = coroutineScope {
         val formatSelector = if (useFallbackFormat && !job.format.isAudio) {
@@ -752,6 +829,7 @@ object MediaRepository {
             addOption("-f", formatSelector)
             // Crucial: prevents youtubedl-android from injecting --no-cache-dir on every run
             addOption("--cache-dir", cacheDir.absolutePath)
+            addOption("--continue")
             addOption("--no-playlist")
             addOption("--no-mtime")
             addOption("--no-check-formats")
@@ -781,11 +859,18 @@ object MediaRepository {
         val procId = "${job.id}_a$attempt"
         activeProcessIds[job.id] = procId
 
+        val initialPct = if (attempt == 0) job.progress.coerceIn(0f, 99f) else 0f
+        val initialStatusText = when {
+            isResume -> "Resuming…"
+            attempt == 0 -> "Connecting…"
+            else -> "Trying backup route…"
+        }
+
         onProgress(
             job.copy(
                 status = DownloadStatus.DOWNLOADING,
-                progress = 0f,
-                speedText = if (attempt == 0) "Connecting…" else "Trying backup route…",
+                progress = initialPct,
+                speedText = initialStatusText,
                 etaText = "",
                 error = null
             )
@@ -800,13 +885,16 @@ object MediaRepository {
         val watchdog = async(Dispatchers.IO) {
             while (true) {
                 kotlinx.coroutines.delay(2_000L)
+                if (isStopped(job.id)) break
                 val now = System.currentTimeMillis()
                 val idleMs = now - lastActivityMs.get()
                 val totalMs = now - startedMs
                 // Allow up to 45s to start producing progress/bytes, or 35s idle mid-download
                 if (idleMs >= 35_000L || totalMs >= 45_000L && lastActivityMs.get() == startedMs) {
-                    watchdogTripped.set(true)
-                    runCatching { YoutubeDL.getInstance().destroyProcessById(procId) }
+                    if (!isStopped(job.id)) {
+                        watchdogTripped.set(true)
+                        runCatching { YoutubeDL.getInstance().destroyProcessById(procId) }
+                    }
                     break
                 }
             }
@@ -814,13 +902,14 @@ object MediaRepository {
 
         var lastEmitMs = 0L
         var lastStatus = DownloadStatus.DOWNLOADING
-        var lastSpeed = if (attempt == 0) "Connecting…" else "Trying backup route…"
+        var lastSpeed = initialStatusText
         var lastEta = ""
-        var lastPercent = 0f
+        var lastPercent = initialPct
 
         try {
             // redirectErrorStream = true so live errors, retries, and stages appear in real time instead of disappearing silently
             YoutubeDL.getInstance().execute(request, procId, true) { progress, etaInSeconds, line ->
+                if (isStopped(job.id)) return@execute
                 val text = line.orEmpty().trim()
                 if (text.isNotEmpty()) {
                     lastActivityMs.set(System.currentTimeMillis())
@@ -845,6 +934,11 @@ object MediaRepository {
                         "retrying" in lower || "got error" in lower -> "Retrying fast…"
                         "destination:" in lower -> "Starting download…"
                         "http error 403" in lower -> "Switching route…"
+                        else -> lastSpeed
+                    }
+                } else if (isResume && text.isNotEmpty() && lastSpeed == "Resuming…") {
+                    lastSpeed = when {
+                        "destination:" in lower || "resuming" in lower -> "Resuming…"
                         else -> lastSpeed
                     }
                 }
@@ -886,7 +980,7 @@ object MediaRepository {
                 }
             }
         } catch (t: Throwable) {
-            if (watchdogTripped.get() && !isCancelled(job.id)) {
+            if (watchdogTripped.get() && !isStopped(job.id)) {
                 val hint = capturedErrors.lastOrNull()?.let { "Timed out: $it" } ?: "Timed out — no progress"
                 throw SocketTimeoutException(hint)
             }
@@ -899,7 +993,7 @@ object MediaRepository {
             activeProcessIds.remove(job.id, procId)
         }
 
-        if (watchdogTripped.get() && !isCancelled(job.id)) {
+        if (watchdogTripped.get() && !isStopped(job.id)) {
             throw SocketTimeoutException("Timed out — no progress")
         }
 
@@ -917,7 +1011,7 @@ object MediaRepository {
         val conns = activeHttpConnections.computeIfAbsent(jobId) { CopyOnWriteArrayList() }
 
         while (true) {
-            if (isCancelled(jobId)) throw CancellationException("Cancelled")
+            if (isStopped(jobId)) throw CancellationException("Stopped")
             val nextConn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
                 requestMethod = method
                 connectTimeout = 12_000
@@ -949,9 +1043,14 @@ object MediaRepository {
         job: DownloadJob,
         tmpDir: File,
         ext: String,
+        isResume: Boolean,
         onProgress: (DownloadJob) -> Unit
     ): File {
         val outFile = File(tmpDir, "direct_${job.id}.$ext")
+        val stateFile = File(tmpDir, "direct_${job.id}.state")
+        if (!isResume) {
+            runCatching { stateFile.delete() }
+        }
         try {
             // Probe final URL, file size, and HTTP Range support
             val (resolvedUrl, supportsRange, totalBytes) = try {
@@ -967,19 +1066,44 @@ object MediaRepository {
                     activeHttpConnections[job.id]?.remove(probeConn)
                     runCatching { probeConn.disconnect() }
                 }
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (_: Throwable) {
                 Triple(job.url, false, -1L)
             }
 
+            if (isStopped(job.id)) throw CancellationException("Stopped")
+
             if (supportsRange && totalBytes >= PARALLEL_HTTP_MIN_BYTES) {
                 return try {
-                    downloadDirectParallel(job, resolvedUrl, totalBytes, outFile, onProgress)
+                    downloadDirectParallel(job, resolvedUrl, totalBytes, outFile, stateFile, isResume, onProgress)
                 } catch (ce: CancellationException) {
                     throw ce
-                } catch (_: Throwable) {
-                    outFile.delete()
+                } catch (t: Throwable) {
+                    if (isStopped(job.id)) throw t
+                    runCatching { outFile.delete() }
+                    runCatching { stateFile.delete() }
                     downloadDirectSingle(job, resolvedUrl, outFile, onProgress)
                 }
+            }
+
+            // Never attempt single-stream Range resume against a pre-allocated sparse parallel file
+            if (stateFile.exists()) {
+                val savedState = readParallelState(stateFile)
+                if (savedState != null && outFile.exists() && outFile.length() == savedState.first) {
+                    return try {
+                        downloadDirectParallel(job, resolvedUrl, savedState.first, outFile, stateFile, true, onProgress)
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (t: Throwable) {
+                        if (isStopped(job.id)) throw t
+                        runCatching { outFile.delete() }
+                        runCatching { stateFile.delete() }
+                        downloadDirectSingle(job, resolvedUrl, outFile, onProgress)
+                    }
+                }
+                runCatching { outFile.delete() }
+                runCatching { stateFile.delete() }
             }
 
             return downloadDirectSingle(job, resolvedUrl, outFile, onProgress)
@@ -988,71 +1112,155 @@ object MediaRepository {
         }
     }
 
+    private fun readParallelState(stateFile: File): Triple<Long, Int, LongArray>? {
+        return runCatching {
+            val lines = stateFile.readLines()
+            if (lines.size < 3) return null
+            val savedTotal = lines[0].trim().toLong()
+            val savedParts = lines[1].trim().toInt()
+            val offsets = lines[2].split(',').map { it.trim().toLong() }.toLongArray()
+            if (savedTotal <= 0L || savedParts <= 0 || offsets.size != savedParts) return null
+            Triple(savedTotal, savedParts, offsets)
+        }.getOrNull()
+    }
+
+    private fun writeParallelState(stateFile: File, totalBytes: Long, offsets: java.util.concurrent.atomic.AtomicLongArray) {
+        runCatching {
+            val parts = offsets.length()
+            val sb = StringBuilder()
+            sb.append(totalBytes).append('\n')
+            sb.append(parts).append('\n')
+            for (i in 0 until parts) {
+                if (i > 0) sb.append(',')
+                sb.append(offsets.get(i))
+            }
+            val tmp = File(stateFile.parentFile, "${stateFile.name}.tmp")
+            tmp.writeText(sb.toString())
+            if (!tmp.renameTo(stateFile)) {
+                stateFile.writeText(sb.toString())
+                tmp.delete()
+            }
+        }
+    }
+
     private suspend fun downloadDirectParallel(
         job: DownloadJob,
         url: String,
         totalBytes: Long,
         outFile: File,
+        stateFile: File,
+        isResume: Boolean,
         onProgress: (DownloadJob) -> Unit
     ): File = coroutineScope {
-        RandomAccessFile(outFile, "rw").use { raf -> raf.setLength(totalBytes) }
-
         val partCount = PARALLEL_HTTP_PARTS.coerceAtMost(((totalBytes / (512L * 1024L)).toInt()).coerceAtLeast(1))
         val chunkSize = (totalBytes + partCount - 1L) / partCount
-        val downloaded = AtomicLong(0L)
-        val lastEmitMs = AtomicLong(0L)
-        val startMs = System.currentTimeMillis()
+        val initialOffsets = LongArray(partCount) { 0L }
+        var resumedCleanly = false
 
-        val tasks = (0 until partCount).map { idx ->
-            val start = idx * chunkSize
-            val end = ((idx + 1) * chunkSize - 1L).coerceAtMost(totalBytes - 1L)
-            async(Dispatchers.IO) {
-                if (start > end) return@async
-                val (_, partConn) = openFollowedConnection(job.id, url, rangeHeader = "bytes=$start-$end")
-                try {
-                    if (partConn.responseCode != HttpURLConnection.HTTP_PARTIAL) {
-                        throw IllegalStateException("Range unsupported (${partConn.responseCode})")
-                    }
-                    partConn.inputStream.use { input ->
-                        RandomAccessFile(outFile, "rw").use { raf ->
-                            raf.seek(start)
-                            val buffer = ByteArray(STREAM_BUFFER_BYTES)
-                            while (true) {
-                                currentCoroutineContext().ensureActive()
-                                if (isCancelled(job.id)) throw CancellationException("Cancelled")
-                                val read = input.read(buffer)
-                                if (read <= 0) break
-                                raf.write(buffer, 0, read)
-                                val done = downloaded.addAndGet(read.toLong())
-
-                                val now = System.currentTimeMillis()
-                                val prev = lastEmitMs.get()
-                                if (now - prev >= 90L && lastEmitMs.compareAndSet(prev, now)) {
-                                    val elapsedSec = ((now - startMs) / 1000.0).coerceAtLeast(0.1)
-                                    val bps = (done / elapsedSec).toLong()
-                                    val pct = ((done * 100.0) / totalBytes).toFloat().coerceIn(0f, 99f)
-                                    val etaSec = if (bps > 0L) ((totalBytes - done) / bps).coerceAtLeast(0L) else 0L
-                                    onProgress(
-                                        job.copy(
-                                            status = DownloadStatus.DOWNLOADING,
-                                            progress = pct,
-                                            speedText = "${formatSize(bps)}/s",
-                                            etaText = formatEta(etaSec),
-                                            error = null
-                                        )
-                                    )
-                                }
-                            }
-                        }
-                    }
-                } finally {
-                    activeHttpConnections[job.id]?.remove(partConn)
-                    runCatching { partConn.disconnect() }
+        if (isResume && stateFile.exists() && outFile.exists() && outFile.length() == totalBytes) {
+            val saved = readParallelState(stateFile)
+            if (saved != null && saved.first == totalBytes && saved.second == partCount) {
+                val offsetsValid = (0 until partCount).all { idx ->
+                    val start = idx * chunkSize
+                    val end = ((idx + 1) * chunkSize - 1L).coerceAtMost(totalBytes - 1L)
+                    val partSize = (end - start + 1L).coerceAtLeast(0L)
+                    saved.third[idx] in 0L..partSize
+                }
+                if (offsetsValid) {
+                    saved.third.copyInto(initialOffsets)
+                    resumedCleanly = true
                 }
             }
         }
-        tasks.awaitAll()
-        outFile
+
+        if (!resumedCleanly) {
+            runCatching { stateFile.delete() }
+            RandomAccessFile(outFile, "rw").use { raf -> raf.setLength(totalBytes) }
+        }
+
+        val partOffsets = java.util.concurrent.atomic.AtomicLongArray(initialOffsets)
+        val initialDone = initialOffsets.sum()
+        val downloaded = AtomicLong(initialDone)
+        val sessionDownloaded = AtomicLong(0L)
+        val lastEmitMs = AtomicLong(0L)
+        val lastStateSaveMs = AtomicLong(0L)
+        val startMs = System.currentTimeMillis()
+        var completedAll = false
+
+        try {
+            val tasks = (0 until partCount).map { idx ->
+                val start = idx * chunkSize
+                val end = ((idx + 1) * chunkSize - 1L).coerceAtMost(totalBytes - 1L)
+                async(Dispatchers.IO) {
+                    var partDone = partOffsets.get(idx)
+                    val resumeStart = start + partDone
+                    if (resumeStart > end) return@async
+                    val (_, partConn) = openFollowedConnection(job.id, url, rangeHeader = "bytes=$resumeStart-$end")
+                    try {
+                        if (partConn.responseCode != HttpURLConnection.HTTP_PARTIAL) {
+                            throw IllegalStateException("Range unsupported (${partConn.responseCode})")
+                        }
+                        partConn.inputStream.use { input ->
+                            RandomAccessFile(outFile, "rw").use { raf ->
+                                raf.seek(resumeStart)
+                                val buffer = ByteArray(STREAM_BUFFER_BYTES)
+                                while (true) {
+                                    currentCoroutineContext().ensureActive()
+                                    if (isStopped(job.id)) throw CancellationException("Stopped")
+                                    val read = input.read(buffer)
+                                    if (read <= 0) break
+                                    raf.write(buffer, 0, read)
+                                    partDone += read.toLong()
+                                    partOffsets.set(idx, partDone)
+                                    val done = downloaded.addAndGet(read.toLong())
+                                    val sDone = sessionDownloaded.addAndGet(read.toLong())
+
+                                    val now = System.currentTimeMillis()
+                                    val prevSave = lastStateSaveMs.get()
+                                    if (now - prevSave >= 500L && lastStateSaveMs.compareAndSet(prevSave, now)) {
+                                        writeParallelState(stateFile, totalBytes, partOffsets)
+                                    }
+
+                                    val prev = lastEmitMs.get()
+                                    if (now - prev >= 90L && lastEmitMs.compareAndSet(prev, now)) {
+                                        val elapsedSec = ((now - startMs) / 1000.0).coerceAtLeast(0.1)
+                                        val bps = (sDone / elapsedSec).toLong()
+                                        val pct = ((done * 100.0) / totalBytes).toFloat().coerceIn(0f, 99f)
+                                        val etaSec = if (bps > 0L) ((totalBytes - done) / bps).coerceAtLeast(0L) else 0L
+                                        onProgress(
+                                            job.copy(
+                                                status = DownloadStatus.DOWNLOADING,
+                                                progress = pct,
+                                                speedText = "${formatSize(bps)}/s",
+                                                etaText = formatEta(etaSec),
+                                                error = null
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } finally {
+                        activeHttpConnections[job.id]?.remove(partConn)
+                        runCatching { partConn.disconnect() }
+                    }
+                }
+            }
+            tasks.awaitAll()
+            completedAll = true
+            runCatching { stateFile.delete() }
+            outFile
+        } finally {
+            if (!completedAll && isPaused(job.id)) {
+                writeParallelState(stateFile, totalBytes, partOffsets)
+            }
+        }
+    }
+
+    private fun parseContentRangeTotal(header: String?): Long {
+        if (header.isNullOrBlank()) return -1L
+        val totalPart = header.substringAfter('/', "").trim()
+        return if (totalPart == "*" || totalPart.isEmpty()) -1L else totalPart.toLongOrNull() ?: -1L
     }
 
     private suspend fun downloadDirectSingle(
@@ -1061,35 +1269,63 @@ object MediaRepository {
         outFile: File,
         onProgress: (DownloadJob) -> Unit
     ): File {
-        val (_, conn) = openFollowedConnection(job.id, url)
+        var existingBytes = if (outFile.exists()) outFile.length() else 0L
+        var (_, conn) = openFollowedConnection(
+            jobId = job.id,
+            initialUrl = url,
+            rangeHeader = if (existingBytes > 0L) "bytes=$existingBytes-" else null
+        )
         try {
+            if (conn.responseCode == 416 && existingBytes > 0L) {
+                activeHttpConnections[job.id]?.remove(conn)
+                runCatching { conn.disconnect() }
+                runCatching { outFile.delete() }
+                existingBytes = 0L
+                val fresh = openFollowedConnection(jobId = job.id, initialUrl = url)
+                conn = fresh.second
+            }
+
             if (conn.responseCode !in 200..299) {
                 throw IllegalStateException("HTTP error ${conn.responseCode}")
             }
 
-            val totalBytes = conn.contentLengthLong
-            var downloaded = 0L
+            val isPartial = conn.responseCode == HttpURLConnection.HTTP_PARTIAL && existingBytes > 0L
+            val contentLen = conn.contentLengthLong
+            val totalBytes = if (isPartial) {
+                val rangeTotal = parseContentRangeTotal(conn.getHeaderField("Content-Range"))
+                when {
+                    rangeTotal > 0L -> rangeTotal
+                    contentLen > 0L -> existingBytes + contentLen
+                    else -> -1L
+                }
+            } else {
+                contentLen
+            }
+
+            var downloaded = if (isPartial) existingBytes else 0L
+            var sessionDownloaded = 0L
             val startMs = System.currentTimeMillis()
             var lastEmitMs = 0L
 
             conn.inputStream.use { input ->
-                FileOutputStream(outFile).use { output ->
+                FileOutputStream(outFile, isPartial).use { output ->
                     val buffer = ByteArray(STREAM_BUFFER_BYTES)
                     while (true) {
                         currentCoroutineContext().ensureActive()
-                        if (isCancelled(job.id)) {
-                            throw CancellationException("Cancelled")
+                        if (isStopped(job.id)) {
+                            throw CancellationException("Stopped")
                         }
                         val read = input.read(buffer)
                         if (read <= 0) break
                         output.write(buffer, 0, read)
                         downloaded += read
+                        sessionDownloaded += read
 
                         val now = System.currentTimeMillis()
                         if (now - lastEmitMs >= 90L) {
                             lastEmitMs = now
                             val elapsedSec = ((now - startMs) / 1000.0).coerceAtLeast(0.1)
-                            val bps = (downloaded / elapsedSec).toLong()
+                            val bps = (sessionDownloaded / elapsedSec).toLong()
                             val pct = if (totalBytes > 0L) {
                                 ((downloaded * 100.0) / totalBytes).toFloat().coerceIn(0f, 99f)
                             } else {
@@ -1440,4 +1676,8 @@ object MediaRepository {
     }
 
     private fun isCancelled(jobId: String): Boolean = jobId in cancelledJobs
+
+    private fun isPaused(jobId: String): Boolean = jobId in pausedJobs
+
+    private fun isStopped(jobId: String): Boolean = isCancelled(jobId) || isPaused(jobId)
 }

@@ -40,8 +40,24 @@ class DownloadService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    private val runningJobIds: MutableSet<String> = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap())
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
+            ACTION_PAUSE -> {
+                val jobId = intent.getStringExtra(EXTRA_JOB_ID)
+                if (!jobId.isNullOrBlank()) {
+                    handlePause(jobId)
+                }
+            }
+
+            ACTION_RESUME -> {
+                val jobId = intent.getStringExtra(EXTRA_JOB_ID)
+                if (!jobId.isNullOrBlank()) {
+                    handleResume(jobId)
+                }
+            }
+
             ACTION_CANCEL -> {
                 val jobId = intent.getStringExtra(EXTRA_JOB_ID)
                 if (!jobId.isNullOrBlank()) {
@@ -74,20 +90,25 @@ class DownloadService : Service() {
     private fun claimNextQueuedJob(): DownloadJob? {
         var claimed: DownloadJob? = null
         _jobs.update { list ->
-            val idx = list.indexOfFirst { it.status == DownloadStatus.QUEUED }
+            val idx = list.indexOfFirst { it.status == DownloadStatus.QUEUED && it.id !in runningJobIds }
             if (idx == -1) {
                 list
             } else {
                 val started = list[idx].copy(status = DownloadStatus.DOWNLOADING, error = null)
+                runningJobIds.add(started.id)
                 claimed = started
                 list.toMutableList().apply { set(idx, started) }
             }
         }
+        claimed?.let { cancelStatusNotification(it.id) }
         return claimed
     }
 
     private fun startQueueWorkersIfNeeded() {
-        while (activeWorkers.get() < maxConcurrentWorkers && _jobs.value.any { it.status == DownloadStatus.QUEUED }) {
+        while (
+            activeWorkers.get() < maxConcurrentWorkers &&
+            _jobs.value.any { it.status == DownloadStatus.QUEUED && it.id !in runningJobIds }
+        ) {
             val workerNum = activeWorkers.incrementAndGet()
             if (workerNum > maxConcurrentWorkers) {
                 activeWorkers.decrementAndGet()
@@ -97,36 +118,50 @@ class DownloadService : Service() {
                 try {
                     while (true) {
                         val next = claimNextQueuedJob() ?: break
-
-                        var lastNotifyMs = 0L
-                        var lastNotifyStatus: DownloadStatus? = null
-                        val finalState = MediaRepository.download(applicationContext, next) { progressJob ->
-                            updateJob(progressJob)
-                            if (progressJob.status == DownloadStatus.DOWNLOADING ||
-                                progressJob.status == DownloadStatus.MERGING
-                            ) {
-                                val now = System.currentTimeMillis()
-                                if (progressJob.status != lastNotifyStatus || now - lastNotifyMs >= 500L) {
-                                    lastNotifyMs = now
-                                    lastNotifyStatus = progressJob.status
-                                    notificationManager.notify(
-                                        NOTIFICATION_ID_PROGRESS,
-                                        buildProgressNotification(progressJob)
-                                    )
+                        try {
+                            var lastNotifyMs = 0L
+                            var lastNotifyStatus: DownloadStatus? = null
+                            val finalState = MediaRepository.download(applicationContext, next) { progressJob ->
+                                updateJob(progressJob)
+                                if (progressJob.status == DownloadStatus.DOWNLOADING ||
+                                    progressJob.status == DownloadStatus.MERGING
+                                ) {
+                                    val now = System.currentTimeMillis()
+                                    if (progressJob.status != lastNotifyStatus || now - lastNotifyMs >= 500L) {
+                                        lastNotifyMs = now
+                                        lastNotifyStatus = progressJob.status
+                                        notificationManager.notify(
+                                            NOTIFICATION_ID_PROGRESS,
+                                            buildProgressNotification(progressJob)
+                                        )
+                                    }
                                 }
                             }
-                        }
 
-                        updateJob(finalState)
-                        when (finalState.status) {
-                            DownloadStatus.COMPLETED -> showCompletionNotification(finalState, success = true)
-                            DownloadStatus.FAILED -> showCompletionNotification(finalState, success = false)
-                            else -> Unit
+                            updateJob(finalState)
+                            when (finalState.status) {
+                                DownloadStatus.COMPLETED -> showCompletionNotification(finalState, success = true)
+                                DownloadStatus.FAILED -> showCompletionNotification(finalState, success = false)
+                                DownloadStatus.PAUSED -> {
+                                    val stillPaused = _jobs.value.any { it.id == finalState.id && it.status == DownloadStatus.PAUSED }
+                                    if (stillPaused) {
+                                        showPausedNotification(finalState)
+                                    }
+                                }
+                                else -> Unit
+                            }
+                        } finally {
+                            runningJobIds.remove(next.id)
+                        }
+                        if (_jobs.value.any { it.status == DownloadStatus.QUEUED && it.id !in runningJobIds }) {
+                            continue
                         }
                     }
                 } finally {
                     val remaining = activeWorkers.decrementAndGet()
-                    if (remaining == 0 && _jobs.value.none { it.status == DownloadStatus.QUEUED }) {
+                    if (_jobs.value.any { it.status == DownloadStatus.QUEUED && it.id !in runningJobIds }) {
+                        startQueueWorkersIfNeeded()
+                    } else if (remaining == 0 && _jobs.value.none { it.status == DownloadStatus.QUEUED }) {
                         ServiceCompat.stopForeground(this@DownloadService, ServiceCompat.STOP_FOREGROUND_REMOVE)
                         stopSelf()
                     }
@@ -135,10 +170,46 @@ class DownloadService : Service() {
         }
     }
 
+    private fun handlePause(jobId: String) {
+        _jobs.update { list ->
+            list.map { existing ->
+                if (existing.id == jobId && existing.status in PAUSABLE_STATUSES) {
+                    existing.copy(
+                        status = DownloadStatus.PAUSED,
+                        speedText = "",
+                        etaText = "",
+                        error = null
+                    )
+                } else {
+                    existing
+                }
+            }
+        }
+        MediaRepository.pause(jobId)
+    }
+
+    private fun handleResume(jobId: String) {
+        _jobs.update { list ->
+            list.map { existing ->
+                if (existing.id == jobId && existing.status == DownloadStatus.PAUSED) {
+                    existing.copy(
+                        status = DownloadStatus.QUEUED,
+                        speedText = "Resuming…",
+                        etaText = "",
+                        error = null
+                    )
+                } else {
+                    existing
+                }
+            }
+        }
+        cancelStatusNotification(jobId)
+    }
+
     private fun handleCancel(jobId: String) {
         _jobs.update { list ->
             list.map { existing ->
-                if (existing.id == jobId && existing.status in ACTIVE_STATUSES) {
+                if (existing.id == jobId && (existing.status in ACTIVE_STATUSES || existing.status == DownloadStatus.PAUSED)) {
                     existing.copy(
                         status = DownloadStatus.CANCELLED,
                         speedText = "",
@@ -150,7 +221,16 @@ class DownloadService : Service() {
                 }
             }
         }
+        cancelStatusNotification(jobId)
         MediaRepository.cancel(jobId)
+        MediaRepository.discardTemp(applicationContext, jobId)
+    }
+
+    private fun cancelStatusNotification(jobId: String) {
+        runCatching {
+            val notifyId = (jobId.hashCode() and 0x3FFFFFFF) + 1000
+            notificationManager.cancel(notifyId)
+        }
     }
 
     private fun promoteToForeground(notification: Notification) {
@@ -206,6 +286,20 @@ class DownloadService : Service() {
             .setContentIntent(createOpenAppPendingIntent())
 
         if (job != null) {
+            if (job.status == DownloadStatus.DOWNLOADING) {
+                val pauseIntent = Intent(this, DownloadService::class.java).apply {
+                    action = ACTION_PAUSE
+                    putExtra(EXTRA_JOB_ID, job.id)
+                }
+                val pausePendingIntent = PendingIntent.getService(
+                    this,
+                    job.id.hashCode() + 1,
+                    pauseIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                builder.addAction(0, "Pause", pausePendingIntent)
+            }
+
             val cancelIntent = Intent(this, DownloadService::class.java).apply {
                 action = ACTION_CANCEL
                 putExtra(EXTRA_JOB_ID, job.id)
@@ -220,6 +314,58 @@ class DownloadService : Service() {
         }
 
         return builder.build()
+    }
+
+    private fun showPausedNotification(job: DownloadJob) {
+        val resumeIntent = Intent(this, DownloadService::class.java).apply {
+            action = ACTION_RESUME
+            putExtra(EXTRA_JOB_ID, job.id)
+        }
+        val resumePendingIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            PendingIntent.getForegroundService(
+                this,
+                job.id.hashCode() + 2,
+                resumeIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        } else {
+            PendingIntent.getService(
+                this,
+                job.id.hashCode() + 2,
+                resumeIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        }
+
+        val cancelIntent = Intent(this, DownloadService::class.java).apply {
+            action = ACTION_CANCEL
+            putExtra(EXTRA_JOB_ID, job.id)
+        }
+        val cancelPendingIntent = PendingIntent.getService(
+            this,
+            job.id.hashCode(),
+            cancelIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val pct = job.progress.toInt().coerceIn(0, 99)
+        val notification = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_media_pause)
+            .setContentTitle(job.title)
+            .setContentText(if (pct > 0) "Paused · $pct%" else "Paused")
+            .setProgress(100, pct, false)
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setContentIntent(createOpenAppPendingIntent())
+            .addAction(0, "Resume", resumePendingIntent)
+            .addAction(0, "Cancel", cancelPendingIntent)
+            .build()
+
+        runCatching {
+            val notifyId = (job.id.hashCode() and 0x3FFFFFFF) + 1000
+            notificationManager.notify(notifyId, notification)
+        }
     }
 
     private fun showCompletionNotification(job: DownloadJob, success: Boolean) {
@@ -255,8 +401,15 @@ class DownloadService : Service() {
         const val CHANNEL_ID = "kon_downloads"
         private const val NOTIFICATION_ID_PROGRESS = 4201
         private const val ACTION_START = "com.konmedia.app.action.START_DOWNLOAD"
+        private const val ACTION_PAUSE = "com.konmedia.app.action.PAUSE_DOWNLOAD"
+        private const val ACTION_RESUME = "com.konmedia.app.action.RESUME_DOWNLOAD"
         private const val ACTION_CANCEL = "com.konmedia.app.action.CANCEL_DOWNLOAD"
         private const val EXTRA_JOB_ID = "extra_job_id"
+
+        private val PAUSABLE_STATUSES = setOf(
+            DownloadStatus.QUEUED,
+            DownloadStatus.DOWNLOADING
+        )
 
         private val ACTIVE_STATUSES = setOf(
             DownloadStatus.QUEUED,
@@ -286,10 +439,61 @@ class DownloadService : Service() {
             startService(context.applicationContext)
         }
 
+        fun pause(context: Context, jobId: String) {
+            var didPause = false
+            _jobs.update { list ->
+                list.map { existing ->
+                    if (existing.id == jobId && existing.status in PAUSABLE_STATUSES) {
+                        didPause = true
+                        existing.copy(
+                            status = DownloadStatus.PAUSED,
+                            speedText = "",
+                            etaText = "",
+                            error = null
+                        )
+                    } else {
+                        existing
+                    }
+                }
+            }
+            if (!didPause) return
+            MediaRepository.pause(jobId)
+
+            val intent = Intent(context.applicationContext, DownloadService::class.java).apply {
+                action = ACTION_PAUSE
+                putExtra(EXTRA_JOB_ID, jobId)
+            }
+            runCatching { context.applicationContext.startService(intent) }
+        }
+
+        fun resume(context: Context, jobId: String) {
+            var shouldStart = false
+            _jobs.update { list ->
+                list.map { existing ->
+                    if (existing.id == jobId && existing.status == DownloadStatus.PAUSED) {
+                        shouldStart = true
+                        existing.copy(
+                            status = DownloadStatus.QUEUED,
+                            speedText = "Resuming…",
+                            etaText = "",
+                            error = null
+                        )
+                    } else {
+                        existing
+                    }
+                }
+            }
+            if (shouldStart) {
+                startService(context.applicationContext)
+            }
+        }
+
         fun cancel(context: Context, jobId: String) {
             _jobs.update { list ->
                 list.map { existing ->
-                    if (existing.id == jobId && existing.status in ACTIVE_STATUSES) {
+                    if (existing.id == jobId &&
+                        (existing.status in ACTIVE_STATUSES || existing.status == DownloadStatus.PAUSED)
+                    ) {
                         existing.copy(
                             status = DownloadStatus.CANCELLED,
                             speedText = "",
@@ -302,6 +506,7 @@ class DownloadService : Service() {
                 }
             }
             MediaRepository.cancel(jobId)
+            MediaRepository.discardTemp(context.applicationContext, jobId)
 
             val intent = Intent(context.applicationContext, DownloadService::class.java).apply {
                 action = ACTION_CANCEL
@@ -339,13 +544,13 @@ class DownloadService : Service() {
 
         fun dismiss(jobId: String) {
             _jobs.update { list ->
-                list.filterNot { it.id == jobId && it.status !in ACTIVE_STATUSES }
+                list.filterNot { it.id == jobId && it.status !in ACTIVE_STATUSES && it.status != DownloadStatus.PAUSED }
             }
         }
 
         fun clearFinished() {
             _jobs.update { list ->
-                list.filter { it.status in ACTIVE_STATUSES }
+                list.filter { it.status in ACTIVE_STATUSES || it.status == DownloadStatus.PAUSED }
             }
         }
 
@@ -353,10 +558,12 @@ class DownloadService : Service() {
             _jobs.update { list ->
                 list.map { existing ->
                     if (existing.id == updated.id) {
-                        if (existing.status == DownloadStatus.CANCELLED && updated.status in ACTIVE_STATUSES) {
-                            existing
-                        } else {
-                            updated
+                        when {
+                            (existing.status == DownloadStatus.CANCELLED || existing.status == DownloadStatus.PAUSED) &&
+                                updated.status in ACTIVE_STATUSES -> existing
+                            existing.status == DownloadStatus.QUEUED &&
+                                updated.status == DownloadStatus.PAUSED -> existing
+                            else -> updated
                         }
                     } else {
                         existing
