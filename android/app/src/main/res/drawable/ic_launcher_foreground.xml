@@ -4,17 +4,16 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Bold geometric K-Play monogram inside 66dp safe zone -->
-    <!-- Vertical stem -->
+    <group>
+        <clip-path android:pathData="M31.50,34.45 Q31.50,25.50 39.28,29.93 L73.57,49.48 Q81.50,54.00 73.57,58.52 L39.28,78.07 Q31.50,82.50 31.50,73.55 Z" />
+        <path
+            android:fillColor="#F5F5F7"
+            android:pathData="M31.50,34.45 Q31.50,25.50 39.28,29.93 L73.57,49.48 Q81.50,54.00 73.57,58.52 L39.28,78.07 Q31.50,82.50 31.50,73.55 Z" />
+        <path
+            android:fillColor="#FF3B30"
+            android:pathData="M15.40,84.54 L91.46,41.19 L100.38,56.82 L24.31,100.18 Z" />
+    </group>
     <path
-        android:fillColor="#F4F4F5"
-        android:pathData="M34,31 L43,31 L43,66 L34,66 Z" />
-    <!-- Play triangle forming the right arms of the K -->
-    <path
-        android:fillColor="#F4F4F5"
-        android:pathData="M47,48.5 L73,31 L73,41.5 L57,48.5 L73,55.5 L73,66 Z" />
-    <!-- Sharp vermilion studio accent bar -->
-    <path
-        android:fillColor="#E53935"
-        android:pathData="M34,72 L73,72 L73,77 L34,77 Z" />
+        android:fillColor="#0B0B0D"
+        android:pathData="M45.40,41.30 L53.60,45.98 L53.60,52.10 L61.00,52.10 L49.50,65.10 L38.00,52.10 L45.40,52.10 Z" />
 </vector>
