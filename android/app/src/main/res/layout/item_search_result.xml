@@ -8,6 +8,7 @@
     android:clickable="true"
     android:focusable="true"
     android:foreground="?attr/selectableItemBackground"
+    android:stateListAnimator="@animator/kon_press_scale"
     app:cardBackgroundColor="#0E0E12"
     app:cardCornerRadius="18dp"
     app:cardElevation="0dp"

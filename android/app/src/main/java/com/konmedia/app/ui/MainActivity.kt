@@ -69,6 +69,9 @@ class MainActivity : AppCompatActivity() {
     private var appUpdateProgressPct: Int = 0
     private var appUpdateStatusLine: String? = null
     private var activeSettingsBinding: SheetSettingsBinding? = null
+    private var emptyFloatAnimator: android.animation.ObjectAnimator? = null
+    private var updatePulseAnimator: android.animation.AnimatorSet? = null
+    private var currentTab: Tab? = null
 
     private val colorPrimary = Color.parseColor("#FAFAFA")
     private val colorOnPrimary = Color.parseColor("#050507")
@@ -115,13 +118,32 @@ class MainActivity : AppCompatActivity() {
 
         if (savedInstanceState == null) {
             handleIncomingIntent(intent)
+            binding.rootContainer.post {
+                KonMotion.animateLaunchEntrance(
+                    topBar = binding.topBar,
+                    searchBar = binding.searchRow,
+                    emptyHero = if (binding.emptySearch.visibility == View.VISIBLE) binding.emptySearch else null,
+                    bottomDock = binding.bottomDock
+                )
+            }
         }
+
+        KonMotion.attachPressBounce(
+            binding.btnSettings,
+            binding.btnGo,
+            binding.btnPaste,
+            binding.btnClearInput,
+            binding.btnClearFinished,
+            binding.btnRefreshLibrary,
+            downScale = 0.93f
+        )
 
         checkForAppUpdateSilently()
     }
 
     override fun onResume() {
         super.onResume()
+        startAmbientAnimations()
         if (pendingInstallAfterSettings) {
             val apk = downloadedUpdateApk
             val canInstall = Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
@@ -133,6 +155,40 @@ class MainActivity : AppCompatActivity() {
                         Toast.makeText(this, err.message ?: "Install failed", Toast.LENGTH_SHORT).show()
                     }
             }
+        }
+    }
+
+    override fun onPause() {
+        stopAmbientAnimations()
+        super.onPause()
+    }
+
+    private fun startAmbientAnimations() {
+        if (binding.emptySearch.visibility == View.VISIBLE) {
+            if (emptyFloatAnimator == null) {
+                emptyFloatAnimator = KonMotion.createFloatAnimator(binding.emptyLogoBox)
+            }
+            if (emptyFloatAnimator?.isRunning != true) emptyFloatAnimator?.start()
+        }
+        syncUpdateDotPulse()
+    }
+
+    private fun stopAmbientAnimations() {
+        emptyFloatAnimator?.cancel()
+        updatePulseAnimator?.cancel()
+    }
+
+    private fun syncUpdateDotPulse() {
+        if (binding.viewUpdateDot.visibility == View.VISIBLE) {
+            if (updatePulseAnimator == null) {
+                updatePulseAnimator = KonMotion.createPulseAnimator(binding.viewUpdateDot)
+            }
+            if (updatePulseAnimator?.isRunning != true) updatePulseAnimator?.start()
+        } else {
+            updatePulseAnimator?.cancel()
+            binding.viewUpdateDot.scaleX = 1f
+            binding.viewUpdateDot.scaleY = 1f
+            binding.viewUpdateDot.alpha = 1f
         }
     }
 
@@ -220,9 +276,19 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showTab(tab: Tab) {
-        binding.panelSearch.visibility = if (tab == Tab.SEARCH) View.VISIBLE else View.GONE
-        binding.panelDownloads.visibility = if (tab == Tab.DOWNLOADS) View.VISIBLE else View.GONE
-        binding.panelLibrary.visibility = if (tab == Tab.LIBRARY) View.VISIBLE else View.GONE
+        if (currentTab == tab) return
+        val incoming = when (tab) {
+            Tab.SEARCH -> binding.panelSearch
+            Tab.DOWNLOADS -> binding.panelDownloads
+            Tab.LIBRARY -> binding.panelLibrary
+        }
+        val others = listOf(binding.panelSearch, binding.panelDownloads, binding.panelLibrary)
+        if (currentTab == null) {
+            others.forEach { it.visibility = if (it === incoming) View.VISIBLE else View.GONE }
+        } else {
+            KonMotion.animateTabSwitch(incoming, others)
+        }
+        currentTab = tab
     }
 
     private fun setupSearchTab() {
@@ -237,8 +303,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.etSearchInput.doAfterTextChanged { text ->
-            binding.btnClearInput.visibility =
-                if (text.isNullOrEmpty()) View.GONE else View.VISIBLE
+            KonMotion.setVisibleAnimated(binding.btnClearInput, !text.isNullOrEmpty(), 150L)
         }
 
         binding.btnClearInput.setOnClickListener {
@@ -613,7 +678,14 @@ class MainActivity : AppCompatActivity() {
             runWithNotificationPermission(start)
         }
 
+        KonMotion.attachPressBounce(
+            sheetBinding.btnSheetWatch,
+            sheetBinding.btnSheetDownload,
+            downScale = 0.94f
+        )
         dialog.show()
+        KonMotion.animateSheetIn(sheetBinding.root)
+        KonMotion.animateChipsIn(sheetBinding.cgFormats)
     }
 
     private fun compactFormatLabel(option: FormatOption): String {
@@ -716,7 +788,14 @@ class MainActivity : AppCompatActivity() {
             showAboutSheet()
         }
 
+        KonMotion.attachPressBounce(
+            sheetBinding.btnUpdateApp,
+            sheetBinding.btnUpdateEngine,
+            downScale = 0.93f
+        )
         dialog.show()
+        KonMotion.animateSheetIn(sheetBinding.root)
+        KonMotion.animateChipsIn(sheetBinding.cgDefaultQuality)
     }
 
     private fun checkForAppUpdateSilently() {
@@ -733,6 +812,7 @@ class MainActivity : AppCompatActivity() {
                     binding.viewUpdateDot.visibility = View.GONE
                     appUpdateStatusLine = "Up to date · v${info.currentVersionName}"
                 }
+                syncUpdateDotPulse()
                 refreshSettingsAppUpdateUi()
             }
         }
@@ -906,6 +986,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         dialog.show()
+        KonMotion.animateSheetIn(aboutBinding.root)
     }
 
     private fun getAppVersionInfo(): Pair<String, Long> {

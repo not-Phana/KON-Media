@@ -304,7 +304,8 @@
             android:focusable="true"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingHorizontal="14dp">
+            android:paddingHorizontal="14dp"
+            android:stateListAnimator="@animator/kon_press_scale">
 
             <com.google.android.material.card.MaterialCardView
                 android:layout_width="34dp"

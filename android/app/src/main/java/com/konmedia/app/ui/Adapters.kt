@@ -33,12 +33,15 @@ class SearchResultAdapter(
     private val onGet: (SearchResult) -> Unit
 ) : ListAdapter<SearchResult, SearchResultAdapter.VH>(DIFF) {
 
+    private var lastAnimatedPosition = -1
+
     class VH(val binding: ItemSearchResultBinding) : RecyclerView.ViewHolder(binding.root)
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
         val binding = ItemSearchResultBinding.inflate(
             LayoutInflater.from(parent.context), parent, false
         )
+        KonMotion.attachPressBounce(binding.btnWatch, binding.btnGet, downScale = 0.93f)
         return VH(binding)
     }
 
@@ -63,6 +66,15 @@ class SearchResultAdapter(
         b.btnWatch.setOnClickListener { onWatch(item) }
         b.btnGet.setOnClickListener { onGet(item) }
         b.root.setOnClickListener { onGet(item) }
+
+        if (position > lastAnimatedPosition) {
+            KonMotion.animateCardIn(b.root, position, staggerBase = (lastAnimatedPosition + 1).coerceAtLeast(0))
+            lastAnimatedPosition = position
+        }
+    }
+
+    fun resetAnimations() {
+        lastAnimatedPosition = -1
     }
 
     companion object {
@@ -88,6 +100,13 @@ class DownloadJobAdapter(
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
         val binding = ItemDownloadJobBinding.inflate(
             LayoutInflater.from(parent.context), parent, false
+        )
+        KonMotion.attachPressBounce(
+            binding.btnJobCancel,
+            binding.btnJobRetry,
+            binding.btnJobWatch,
+            binding.btnJobDismiss,
+            downScale = 0.92f
         )
         return VH(binding)
     }
@@ -243,12 +262,15 @@ class LibraryMediaAdapter(
     private val onDelete: (LocalMediaItem) -> Unit
 ) : ListAdapter<LocalMediaItem, LibraryMediaAdapter.VH>(DIFF) {
 
+    private var lastAnimatedPosition = -1
+
     class VH(val binding: ItemLibraryMediaBinding) : RecyclerView.ViewHolder(binding.root)
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
         val binding = ItemLibraryMediaBinding.inflate(
             LayoutInflater.from(parent.context), parent, false
         )
+        KonMotion.attachPressBounce(binding.btnShare, binding.btnDelete, downScale = 0.9f)
         return VH(binding)
     }
 
@@ -275,6 +297,15 @@ class LibraryMediaAdapter(
         b.root.setOnClickListener { onPlay(item) }
         b.btnShare.setOnClickListener { onShare(item) }
         b.btnDelete.setOnClickListener { onDelete(item) }
+
+        if (position > lastAnimatedPosition) {
+            KonMotion.animateCardIn(b.root, position, staggerBase = (lastAnimatedPosition + 1).coerceAtLeast(0))
+            lastAnimatedPosition = position
+        }
+    }
+
+    fun resetAnimations() {
+        lastAnimatedPosition = -1
     }
 
     companion object {

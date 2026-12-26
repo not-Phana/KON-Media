@@ -307,7 +307,8 @@
                 android:clickable="true"
                 android:focusable="true"
                 android:gravity="center_vertical"
-                android:orientation="horizontal">
+                android:orientation="horizontal"
+                android:stateListAnimator="@animator/kon_press_scale">
 
                 <TextView
                     android:layout_width="0dp"
