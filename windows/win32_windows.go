@@ -43,6 +43,9 @@ const (
 	wmTimer          = 0x0113
 	wmCtlColorEdit   = 0x0133
 	wmCtlColorStatic = 0x0138
+	wmNCCalcSize     = 0x0083
+	wmNCHitTest      = 0x0084
+	wmSysCommand     = 0x0112
 	wmMouseMove      = 0x0200
 	wmLButtonDown    = 0x0201
 	wmLButtonUp      = 0x0202
@@ -51,6 +54,26 @@ const (
 	wmMouseWheel     = 0x020A
 	wmDpiChanged     = 0x02E0
 	wmSetIcon        = 0x0080
+
+	// WM_NCHITTEST codes
+	htClient      = 1
+	htCaption     = 2
+	htLeft        = 10
+	htRight       = 11
+	htTop         = 12
+	htTopLeft     = 13
+	htTopRight    = 14
+	htBottom      = 15
+	htBottomLeft  = 16
+	htBottomRight = 17
+
+	// WM_SYSCOMMAND codes
+	scMinimize = 0xF020
+	scMaximize = 0xF030
+	scRestore  = 0xF120
+
+	// Monitor lookup
+	monitorDefaultToNearest = 2
 
 	wmUser        = 0x0400
 	wmAppRefresh  = wmUser + 1
@@ -110,11 +133,13 @@ const (
 	tpmBottomAln = 0x0020
 	tpmReturnCmd = 0x0100
 
-	// DWM dark title bar
-	dwmUseImmersiveDarkMode = 20
-	dwmBorderColor          = 34
-	dwmCaptionColor         = 35
-	dwmTextColor            = 36
+	// DWM dark chrome + Win11 rounded corners
+	dwmUseImmersiveDarkMode    = 20
+	dwmWindowCornerPreference  = 33
+	dwmwcpRound                = 2
+	dwmBorderColor             = 34
+	dwmCaptionColor            = 35
+	dwmTextColor               = 36
 
 	// Fonts
 	fwNormal         = 400
@@ -174,6 +199,10 @@ var (
 	procEndPaint           = modUser32.NewProc("EndPaint")
 	procInvalidateRect     = modUser32.NewProc("InvalidateRect")
 	procGetClientRect      = modUser32.NewProc("GetClientRect")
+	procGetWindowRect      = modUser32.NewProc("GetWindowRect")
+	procIsZoomed           = modUser32.NewProc("IsZoomed")
+	procMonitorFromWindow  = modUser32.NewProc("MonitorFromWindow")
+	procGetMonitorInfoW    = modUser32.NewProc("GetMonitorInfoW")
 	procGetSystemMetrics   = modUser32.NewProc("GetSystemMetrics")
 	procGetDpiForWindow    = modUser32.NewProc("GetDpiForWindow")
 	procLoadCursorW        = modUser32.NewProc("LoadCursorW")
@@ -375,18 +404,34 @@ func setAppUserModelID() {
 	_, _, _ = procSetAUM.Call(uintptr(unsafe.Pointer(utf16Ptr(appUserModelID))))
 }
 
+type monitorInfo struct {
+	CbSize    uint32
+	RcMonitor rect
+	RcWork    rect
+	DwFlags   uint32
+}
+
+var _ [40]byte = [unsafe.Sizeof(monitorInfo{})]byte{}
+
 func applyDarkTitleBar(hwnd uintptr) {
 	if hwnd == 0 {
 		return
 	}
 	dark := uint32(1)
+	corner := uint32(dwmwcpRound)
 	caption := uint32(colBar)
 	text := uint32(colText)
 	border := uint32(colBorder)
 	_, _, _ = procDwmSetAttr.Call(hwnd, dwmUseImmersiveDarkMode, uintptr(unsafe.Pointer(&dark)), unsafe.Sizeof(dark))
+	_, _, _ = procDwmSetAttr.Call(hwnd, dwmWindowCornerPreference, uintptr(unsafe.Pointer(&corner)), unsafe.Sizeof(corner))
 	_, _, _ = procDwmSetAttr.Call(hwnd, dwmCaptionColor, uintptr(unsafe.Pointer(&caption)), unsafe.Sizeof(caption))
 	_, _, _ = procDwmSetAttr.Call(hwnd, dwmTextColor, uintptr(unsafe.Pointer(&text)), unsafe.Sizeof(text))
 	_, _, _ = procDwmSetAttr.Call(hwnd, dwmBorderColor, uintptr(unsafe.Pointer(&border)), unsafe.Sizeof(border))
+}
+
+func isMaximized(hwnd uintptr) bool {
+	r, _, _ := procIsZoomed.Call(hwnd)
+	return r != 0
 }
 
 func focusExistingWindow() bool {

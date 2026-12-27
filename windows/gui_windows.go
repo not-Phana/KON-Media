@@ -41,6 +41,7 @@ const (
 
 type hitItem struct {
 	r       rect
+	tip     string
 	onClick func()
 	cursor  bool
 }
@@ -50,13 +51,29 @@ type batchRow struct {
 	checked bool
 }
 
+type discoverCat struct {
+	id    string
+	icon  string
+	label string
+	query string
+}
+
+var discoverCats = []discoverCat{
+	{id: "hot", icon: "flame", label: "Trending", query: "trending music video 4k"},
+	{id: "music", icon: "music", label: "Music", query: "lofi hip hop mix"},
+	{id: "4k", icon: "spark", label: "4K", query: "4k nature documentary hdr"},
+	{id: "anime", icon: "play", label: "Anime", query: "anime opening 4k 60fps"},
+	{id: "tech", icon: "cpu", label: "Tech", query: "tech review 2026"},
+	{id: "world", icon: "globe", label: "Explore", query: "street food travel 4k"},
+}
+
 type nativeApp struct {
-	engine     *MediaEngine
-	settings   *SettingsStore
-	version    string
-	serverAddr string
+	engine      *MediaEngine
+	settings    *SettingsStore
+	version     string
+	serverAddr  string
 	startHidden bool
-	onQuit     func()
+	onQuit      func()
 
 	hwnd       uintptr
 	hInstance  uintptr
@@ -68,7 +85,6 @@ type nativeApp struct {
 	trayTipped bool
 	tbCreated  uint32
 
-	fontBrand uintptr
 	fontTitle uintptr
 	fontBody  uintptr
 	fontBold  uintptr
@@ -90,6 +106,7 @@ type nativeApp struct {
 
 	mu           sync.Mutex
 	view         string
+	activeCat    string
 	searchMode   bool
 	searchQuery  string
 	searchBusy   bool
@@ -112,12 +129,13 @@ type nativeApp struct {
 	maxScroll int32
 	mouseX    int32
 	mouseY    int32
+	hoverTip  string
 	hits      []hitItem
 	quitting  bool
 }
 
 var (
-	globalApp *nativeApp
+	globalApp  *nativeApp
 	appFormats = defaultFormats()
 )
 
@@ -141,11 +159,13 @@ func runNativeApp(engine *MediaEngine, settings *SettingsStore, version, serverA
 		hIcon:        hIcon,
 		dpi:          96,
 		view:         viewHome,
+		activeCat:    "hot",
 		libFilter:    "all",
 		quickFmtIdx:  formatIndex(settings.Get().DefaultQuality),
 		batchFmtIdx:  formatIndex(settings.Get().DefaultQuality),
 		thumbs:       map[string]*dibImage{},
 		thumbsFlight: map[string]bool{},
+		thumbsFail:   map[string]time.Time{},
 		thumbClient:  &http.Client{Timeout: 8 * time.Second},
 	}
 	if data, err := embeddedAssets.ReadFile("assets/kon-icon.png"); err == nil {
@@ -172,7 +192,7 @@ func runNativeApp(engine *MediaEngine, settings *SettingsStore, version, serverA
 	}
 	_, _, _ = procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
 
-	w, h := int32(1280), int32(820)
+	w, h := int32(1320), int32(840)
 	sw, _, _ := procGetSystemMetrics.Call(smCxScreen)
 	sh, _, _ := procGetSystemMetrics.Call(smCyScreen)
 	if sw > 0 && int32(sw)-60 < w {
@@ -181,11 +201,11 @@ func runNativeApp(engine *MediaEngine, settings *SettingsStore, version, serverA
 	if sh > 0 && int32(sh)-80 < h {
 		h = int32(sh) - 80
 	}
-	if w < 960 {
-		w = 960
+	if w < 900 {
+		w = 900
 	}
-	if h < 640 {
-		h = 640
+	if h < 600 {
+		h = 600
 	}
 	x := (int32(sw) - w) / 2
 	y := (int32(sh) - h) / 2
@@ -210,6 +230,8 @@ func runNativeApp(engine *MediaEngine, settings *SettingsStore, version, serverA
 	app.hwnd = hwnd
 	app.reloadDPI()
 	applyDarkTitleBar(hwnd)
+	// Force Windows to re-run WM_NCCALCSIZE so the default text title bar disappears cleanly.
+	_, _, _ = procSetWindowPos.Call(hwnd, 0, 0, 0, 0, 0, 0x0001|0x0002|0x0004|0x0020) // NOSIZE|NOMOVE|NOZORDER|FRAMECHANGED
 	if hIcon != 0 {
 		_, _, _ = procSendMessageW.Call(hwnd, wmSetIcon, iconBig, hIcon)
 		_, _, _ = procSendMessageW.Call(hwnd, wmSetIcon, iconSmall, hIcon)
@@ -217,11 +239,12 @@ func runNativeApp(engine *MediaEngine, settings *SettingsStore, version, serverA
 
 	app.addTrayIcon()
 	app.refreshLibraryAsync()
+	// Auto-populate Home with real videos so the viewport is immediately alive & useful.
+	app.loadFeed(discoverCats[0].id, discoverCats[0].query, false)
 	_, _, _ = procSetTimer.Call(hwnd, timerRefresh, 1000, 0)
 
 	if justInstalled {
-		app.showTrayBalloon("KON Media installed on this PC", "Added to Start Menu, Desktop, and Windows Settings → Apps. You can safely delete the file in Downloads.")
-		app.toast("Installed on this PC — Start Menu, Desktop & Settings → Apps")
+		app.showTrayBalloon("KON Media installed on this PC", "Added to Start Menu, Desktop, and Settings → Apps.")
 	}
 
 	if !startHidden {
@@ -237,8 +260,7 @@ func runNativeApp(engine *MediaEngine, settings *SettingsStore, version, serverA
 			break
 		}
 		if msg.Message == 0x0100 { // WM_KEYDOWN
-			ctrlDown := isCtrlDown()
-			if ctrlDown && (msg.WParam == 'K' || msg.WParam == 'k') {
+			if isCtrlDown() && (msg.WParam == 'K' || msg.WParam == 'k') {
 				app.setView(viewHome)
 				_, _, _ = procSetFocus.Call(app.editSearch)
 				continue
@@ -274,8 +296,27 @@ func formatIndex(id string) int {
 	return 1
 }
 
+func shortFmtLabel(id string) string {
+	switch id {
+	case "best":
+		return "4K"
+	case "1080":
+		return "1080p"
+	case "720":
+		return "720p"
+	case "480":
+		return "480p"
+	case "audio_mp3":
+		return "MP3"
+	case "audio_m4a":
+		return "M4A"
+	default:
+		return id
+	}
+}
+
 func isCtrlDown() bool {
-	r, _, _ := procGetKeyState.Call(0x11) // VK_CONTROL
+	r, _, _ := procGetKeyState.Call(0x11)
 	return (uint16(r) & 0x8000) != 0
 }
 
@@ -283,15 +324,22 @@ func (a *nativeApp) px(v int32) int32 {
 	return int32(float64(v) * float64(a.dpi) / 96.0)
 }
 
+func (a *nativeApp) stroke() int32 {
+	s := int32(float64(1.6) * float64(a.dpi) / 96.0)
+	if s < 1 {
+		s = 1
+	}
+	return s
+}
+
 func (a *nativeApp) reloadDPI() {
 	a.dpi = getWindowDPI(a.hwnd)
 	a.freeFonts()
-	a.fontBrand = makeFont("Segoe UI", int(a.px(18)), fwSemiBold)
 	a.fontTitle = makeFont("Segoe UI", int(a.px(15)), fwSemiBold)
 	a.fontBody = makeFont("Segoe UI", int(a.px(13)), fwNormal)
 	a.fontBold = makeFont("Segoe UI", int(a.px(13)), fwSemiBold)
 	a.fontSmall = makeFont("Segoe UI", int(a.px(11)), fwNormal)
-	a.fontStat = makeFont("Segoe UI", int(a.px(24)), fwSemiBold)
+	a.fontStat = makeFont("Segoe UI", int(a.px(18)), fwSemiBold)
 	a.fontMono = makeFont("Consolas", int(a.px(12)), fwNormal)
 	a.fontMonoS = makeFont("Consolas", int(a.px(11)), fwNormal)
 
@@ -309,12 +357,12 @@ func (a *nativeApp) reloadDPI() {
 }
 
 func (a *nativeApp) freeFonts() {
-	for _, f := range []uintptr{a.fontBrand, a.fontTitle, a.fontBody, a.fontBold, a.fontSmall, a.fontStat, a.fontMono, a.fontMonoS} {
+	for _, f := range []uintptr{a.fontTitle, a.fontBody, a.fontBold, a.fontSmall, a.fontStat, a.fontMono, a.fontMonoS} {
 		if f != 0 {
 			_, _, _ = procDeleteObject.Call(f)
 		}
 	}
-	a.fontBrand, a.fontTitle, a.fontBody, a.fontBold, a.fontSmall, a.fontStat, a.fontMono, a.fontMonoS = 0, 0, 0, 0, 0, 0, 0, 0
+	a.fontTitle, a.fontBody, a.fontBold, a.fontSmall, a.fontStat, a.fontMono, a.fontMonoS = 0, 0, 0, 0, 0, 0, 0
 }
 
 func (a *nativeApp) destroyResources() {
@@ -332,9 +380,9 @@ func (a *nativeApp) createControls() {
 	a.editBatch, _, _ = procCreateWindowExW.Call(0, uintptr(unsafe.Pointer(utf16Ptr("EDIT"))), 0, uintptr(wsChild|wsTabStop|esMultiLine|esAutoVScroll|esWantReturn|wsVScroll), 0, 0, 100, 120, a.hwnd, idEditBatch, a.hInstance, 0)
 	a.editLibFlt, _, _ = procCreateWindowExW.Call(0, uintptr(unsafe.Pointer(utf16Ptr("EDIT"))), 0, editStyle, 0, 0, 100, 24, a.hwnd, idEditLibFlt, a.hInstance, 0)
 
-	setCueBanner(a.editSearch, "Search YouTube or paste a video / playlist URL…")
-	setCueBanner(a.editQuick, "Paste video or playlist URL…")
-	setCueBanner(a.editLibFlt, "Filter saved files…")
+	setCueBanner(a.editSearch, "Search / paste URL…")
+	setCueBanner(a.editQuick, "https://…")
+	setCueBanner(a.editLibFlt, "Filter…")
 }
 
 func (a *nativeApp) showCtrl(hwnd uintptr, show bool, x, y, w, h int32) {
@@ -345,8 +393,11 @@ func (a *nativeApp) showCtrl(hwnd uintptr, show bool, x, y, w, h int32) {
 		_, _, _ = procShowWindow.Call(hwnd, swHide)
 		return
 	}
-	_, _, _ = procSetWindowPos.Call(hwnd, 0, uintptr(x), uintptr(y), uintptr(w), uintptr(h), 0x0004|0x0010|0x0040) // NOZORDER|NOACTIVATE|SHOWWINDOW
+	_, _, _ = procSetWindowPos.Call(hwnd, 0, uintptr(x), uintptr(y), uintptr(w), uintptr(h), 0x0004|0x0010|0x0040)
 }
+
+func (a *nativeApp) sidebarW() int32 { return a.px(64) }
+func (a *nativeApp) headerH() int32  { return a.px(54) }
 
 func (a *nativeApp) layoutControls() {
 	if a.hwnd == 0 {
@@ -357,39 +408,49 @@ func (a *nativeApp) layoutControls() {
 	a.winW = rc.Right - rc.Left
 	a.winH = rc.Bottom - rc.Top
 
-	sb := a.px(228)
-	pad := a.px(24)
+	sb := a.sidebarW()
+	pad := a.px(18)
 	cw := a.winW - sb - pad*2
 	if cw < a.px(320) {
 		cw = a.px(320)
 	}
 
-	// Search bar in top header (only Home)
-	a.showCtrl(a.editSearch, a.view == viewHome, sb+pad+a.px(12), a.px(21), minI32(cw-a.px(250), a.px(640)), a.px(20))
+	// Top search bar (always visible on Home, sleek center-left)
+	rightCluster := a.px(192) // folder + divider + min/max/close
+	searchMaxW := minI32(a.winW-sb-pad-rightCluster-a.px(110), a.px(580))
+	if a.view == viewHome && searchMaxW > a.px(120) {
+		a.showCtrl(a.editSearch, true, sb+pad+a.px(14), a.px(17), searchMaxW-a.px(24), a.px(20))
+	} else {
+		a.showCtrl(a.editSearch, false, 0, 0, 0, 0)
+	}
 
-	// Quick URL edit on Home Dashboard
-	showQuick := a.view == viewHome && !a.searchMode
-	_, _, _, ffReady, _, _, _ := a.engine.EngineState()
-	topY := a.px(62) + a.px(18)
-	if !ffReady {
-		topY += a.px(56)
-	}
-	if a.clipURL != "" && a.clipURL != a.dismissClip {
-		topY += a.px(56)
-	}
-	leftW := int32(float64(cw-a.px(16)) * 0.60)
-	quickY := topY + a.px(94) + a.px(44) - a.scrollY
-	if showQuick && quickY >= a.px(62) && quickY < a.winH {
-		a.showCtrl(a.editQuick, true, sb+pad+a.px(28), quickY+a.px(8), maxI32(a.px(100), leftW-a.px(326)), a.px(20))
+	// Quick URL input bar inside Home dashboard
+	showQuick := a.view == viewHome
+	if showQuick {
+		topY := a.headerH() + a.px(14)
+		_, _, _, ffReady, _, _, _ := a.engine.EngineState()
+		if !ffReady {
+			topY += a.px(44)
+		}
+		if a.clipURL != "" && a.clipURL != a.dismissClip {
+			topY += a.px(44)
+		}
+		qy := topY + a.px(52) + a.px(10) - a.scrollY
+		qw := cw - a.px(196)
+		if qy >= a.headerH() && qy < a.winH && qw > a.px(100) {
+			a.showCtrl(a.editQuick, true, sb+pad+a.px(34), qy+a.px(8), qw-a.px(44), a.px(20))
+		} else {
+			a.showCtrl(a.editQuick, false, 0, 0, 0, 0)
+		}
 	} else {
 		a.showCtrl(a.editQuick, false, 0, 0, 0, 0)
 	}
 
 	// Batch multiline edit
 	if a.view == viewBatch {
-		by := a.px(62) + a.px(18) + a.px(40) - a.scrollY
-		if by >= a.px(62) {
-			a.showCtrl(a.editBatch, true, sb+pad+a.px(20), by, cw-a.px(40), a.px(136))
+		by := a.headerH() + a.px(28) - a.scrollY
+		if by >= a.headerH() {
+			a.showCtrl(a.editBatch, true, sb+pad+a.px(18), by, cw-a.px(36), a.px(150))
 		} else {
 			a.showCtrl(a.editBatch, false, 0, 0, 0, 0)
 		}
@@ -399,7 +460,7 @@ func (a *nativeApp) layoutControls() {
 
 	// Library filter edit
 	if a.view == viewLibrary {
-		a.showCtrl(a.editLibFlt, true, sb+pad+cw-a.px(300), a.px(62)+a.px(18)+a.px(6), a.px(194), a.px(20))
+		a.showCtrl(a.editLibFlt, true, sb+pad+cw-a.px(252), a.headerH()+a.px(18)+a.px(6), a.px(188), a.px(20))
 	} else {
 		a.showCtrl(a.editLibFlt, false, 0, 0, 0, 0)
 	}
@@ -440,7 +501,7 @@ func (a *nativeApp) invalidate() {
 func (a *nativeApp) toast(msg string) {
 	a.mu.Lock()
 	a.toastText = msg
-	a.toastUntil = time.Now().Add(3 * time.Second)
+	a.toastUntil = time.Now().Add(2600 * time.Millisecond)
 	a.mu.Unlock()
 	_, _, _ = procPostMessageW.Call(a.hwnd, wmAppToast, 0, 0)
 }
@@ -453,7 +514,7 @@ func (a *nativeApp) addTrayIcon() {
 	nid.UFlags = nifMessage | nifIcon | nifTip
 	nid.UCallbackMessage = wmAppTray
 	nid.HIcon = a.hIcon
-	copyUTF16(nid.SzTip[:], "KON Media · Running")
+	copyUTF16(nid.SzTip[:], "KON Media")
 	r, _, _ := procShellNotifyIconW.Call(nimAdd, uintptr(unsafe.Pointer(&nid)))
 	a.trayAdded = r != 0
 }
@@ -471,12 +532,12 @@ func (a *nativeApp) updateTrayTip() {
 			speed += j.SpeedBPS
 		}
 	}
-	tip := "KON Media · Server running"
+	tip := "KON Media · Ready"
 	if active > 0 {
 		if speed > 0 {
-			tip = fmt.Sprintf("KON Media · %d active (%s/s)", active, formatBytes(speed))
+			tip = fmt.Sprintf("KON Media · %d (%s/s)", active, formatBytes(speed))
 		} else {
-			tip = fmt.Sprintf("KON Media · %d active", active)
+			tip = fmt.Sprintf("KON Media · %d", active)
 		}
 	}
 	var nid notifyIconDataW
@@ -527,7 +588,7 @@ func (a *nativeApp) hideToTray() {
 	_, _, _ = procShowWindow.Call(a.hwnd, swHide)
 	if !a.trayTipped {
 		a.trayTipped = true
-		a.showTrayBalloon("KON Media is still running", "Your server and downloads stay active in the system tray. Right-click the icon to Quit.")
+		a.showTrayBalloon("KON Media is still running", "Server and downloads stay active in the tray.")
 	}
 }
 
@@ -545,12 +606,12 @@ func (a *nativeApp) showTrayMenu() {
 	_, _, _ = procAppendMenuW.Call(menu, mfString, trayMenuOpen, uintptr(unsafe.Pointer(utf16Ptr("Open KON Media"))))
 	_, _, _ = procSetMenuDefaultItem.Call(menu, trayMenuOpen, 0)
 	_, _, _ = procAppendMenuW.Call(menu, mfSeparator, 0, 0)
-	_, _, _ = procAppendMenuW.Call(menu, mfString, trayMenuPauseAll, uintptr(unsafe.Pointer(utf16Ptr("Pause all downloads"))))
-	_, _, _ = procAppendMenuW.Call(menu, mfString, trayMenuResumeAll, uintptr(unsafe.Pointer(utf16Ptr("Resume all downloads"))))
-	_, _, _ = procAppendMenuW.Call(menu, mfString, trayMenuFolder, uintptr(unsafe.Pointer(utf16Ptr("Open Downloads folder"))))
+	_, _, _ = procAppendMenuW.Call(menu, mfString, trayMenuPauseAll, uintptr(unsafe.Pointer(utf16Ptr("Pause all"))))
+	_, _, _ = procAppendMenuW.Call(menu, mfString, trayMenuResumeAll, uintptr(unsafe.Pointer(utf16Ptr("Resume all"))))
+	_, _, _ = procAppendMenuW.Call(menu, mfString, trayMenuFolder, uintptr(unsafe.Pointer(utf16Ptr("Downloads"))))
 	_, _, _ = procAppendMenuW.Call(menu, startupFlag, trayMenuStartup, uintptr(unsafe.Pointer(utf16Ptr("Start with Windows"))))
 	_, _, _ = procAppendMenuW.Call(menu, mfSeparator, 0, 0)
-	_, _, _ = procAppendMenuW.Call(menu, mfString, trayMenuQuit, uintptr(unsafe.Pointer(utf16Ptr("Quit KON Media"))))
+	_, _, _ = procAppendMenuW.Call(menu, mfString, trayMenuQuit, uintptr(unsafe.Pointer(utf16Ptr("Quit"))))
 
 	var pt point
 	_, _, _ = procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
@@ -561,11 +622,9 @@ func (a *nativeApp) showTrayMenu() {
 		a.restoreFromTray()
 	case trayMenuPauseAll:
 		_ = a.engine.Action("", "pause_all")
-		a.toast("Paused all downloads")
 		a.invalidate()
 	case trayMenuResumeAll:
 		_ = a.engine.Action("", "resume_all")
-		a.toast("Resumed all downloads")
 		a.invalidate()
 	case trayMenuFolder:
 		_ = revealInExplorer(a.engine.GetDownloadDir(), false)
@@ -573,10 +632,6 @@ func (a *nativeApp) showTrayMenu() {
 		next := !isStartupEnabled()
 		if err := setStartupEnabled(next); err != nil {
 			a.toast(err.Error())
-		} else if next {
-			a.toast("Enabled Start with Windows")
-		} else {
-			a.toast("Disabled Start with Windows")
 		}
 		a.invalidate()
 	case trayMenuQuit:
@@ -588,6 +643,14 @@ func (a *nativeApp) requestQuit() {
 	a.quitting = true
 	_, _, _ = procKillTimer.Call(a.hwnd, timerRefresh)
 	_, _, _ = procDestroyWindow.Call(a.hwnd)
+}
+
+func (a *nativeApp) toggleMaximize() {
+	if isMaximized(a.hwnd) {
+		_, _, _ = procPostMessageW.Call(a.hwnd, wmSysCommand, scRestore, 0)
+	} else {
+		_, _, _ = procPostMessageW.Call(a.hwnd, wmSysCommand, scMaximize, 0)
+	}
 }
 
 func (a *nativeApp) checkClipboard() {
@@ -687,6 +750,40 @@ func (a *nativeApp) fetchThumbAsync(rawURL, videoID string) {
 	}()
 }
 
+func (a *nativeApp) loadFeed(catID, query string, isCustomSearch bool) {
+	a.mu.Lock()
+	if catID != "" {
+		a.activeCat = catID
+	}
+	a.searchMode = isCustomSearch
+	a.searchQuery = query
+	a.searchBusy = true
+	a.searchErr = ""
+	a.results = nil
+	a.scrollY = 0
+	a.mu.Unlock()
+	a.invalidate()
+
+	go func() {
+		res, err := a.engine.Search(query, 24)
+		a.mu.Lock()
+		// Ignore stale result if user triggered another search
+		if a.searchQuery == query {
+			a.searchBusy = false
+			if err != nil {
+				a.searchErr = err.Error()
+			} else {
+				a.results = res
+			}
+		}
+		a.mu.Unlock()
+		for _, it := range res {
+			a.fetchThumbAsync(it.ThumbnailURL, it.ID)
+		}
+		_, _, _ = procPostMessageW.Call(a.hwnd, wmAppSearchOK, 0, 0)
+	}()
+}
+
 func (a *nativeApp) triggerSearch(raw string) {
 	q := strings.TrimSpace(raw)
 	if q == "" {
@@ -703,46 +800,27 @@ func (a *nativeApp) triggerSearch(raw string) {
 		a.enqueueURL(q, q, "", appFormats[a.quickFmtIdx])
 		return
 	}
-
 	a.settings.AddRecentSearch(q)
 	a.mu.Lock()
 	a.view = viewHome
-	a.searchMode = true
-	a.searchQuery = q
-	a.searchBusy = true
-	a.searchErr = ""
-	a.results = nil
-	a.scrollY = 0
+	a.activeCat = ""
 	a.mu.Unlock()
 	a.layoutControls()
-	a.invalidate()
-
-	go func() {
-		res, err := a.engine.Search(q, 20)
-		a.mu.Lock()
-		a.searchBusy = false
-		if err != nil {
-			a.searchErr = err.Error()
-		} else {
-			a.results = res
-		}
-		a.mu.Unlock()
-		for _, it := range res {
-			a.fetchThumbAsync(it.ThumbnailURL, it.ID)
-		}
-		_, _, _ = procPostMessageW.Call(a.hwnd, wmAppSearchOK, 0, 0)
-	}()
+	a.loadFeed("", q, true)
 }
 
 func (a *nativeApp) quickDownload() {
 	url := strings.TrimSpace(getEditText(a.editQuick))
 	if url == "" {
-		a.toast("Paste a video or playlist URL first")
+		url = strings.TrimSpace(getClipboardText())
+	}
+	if url == "" {
+		a.toast("Paste URL")
 		return
 	}
 	low := strings.ToLower(url)
 	if !strings.HasPrefix(low, "http://") && !strings.HasPrefix(low, "https://") {
-		a.toast("URL must start with http:// or https://")
+		a.toast("Invalid URL")
 		return
 	}
 	if strings.Contains(low, "list=") || strings.Contains(low, "/playlist") {
@@ -762,12 +840,12 @@ func (a *nativeApp) enqueueURL(rawURL, title, thumb string, fmtOpt FormatOption)
 		a.toast(err.Error())
 		return
 	}
-	a.toast("Added to download queue")
-	a.setView(viewQueue)
+	a.toast("Queued")
+	a.invalidate()
 }
 
 func (a *nativeApp) watchOnline(rawURL, title string, isAudio bool) {
-	a.toast("Resolving stream…")
+	a.toast("Opening stream…")
 	go func() {
 		sURL, resolvedTitle, err := a.engine.ResolveStream(rawURL, isAudio)
 		if err != nil {
@@ -786,7 +864,7 @@ func (a *nativeApp) watchOnline(rawURL, title string, isAudio bool) {
 func (a *nativeApp) expandBatch() {
 	txt := strings.TrimSpace(getEditText(a.editBatch))
 	if txt == "" {
-		a.toast("Paste links or a playlist URL first")
+		a.toast("Paste links")
 		return
 	}
 	a.mu.Lock()
@@ -825,12 +903,12 @@ func (a *nativeApp) refreshLibraryAsync() {
 }
 
 func (a *nativeApp) installFFmpegAsync() {
-	a.toast("Downloading FFmpeg in background…")
+	a.toast("Installing FFmpeg…")
 	go func() {
 		if err := a.engine.InstallFFmpeg(); err != nil {
 			a.toast(err.Error())
 		} else {
-			a.toast("FFmpeg installed — 1080p/4K & MP3 ready!")
+			a.toast("FFmpeg ready")
 		}
 		_, _, _ = procPostMessageW.Call(a.hwnd, wmAppRefresh, 0, 0)
 	}()
@@ -862,7 +940,6 @@ func (a *nativeApp) browseFolderAsync() {
 			return
 		}
 		a.engine.SetDownloadDir(st.DownloadDir)
-		a.toast("Downloads folder updated")
 		a.refreshLibraryAsync()
 		_, _, _ = procPostMessageW.Call(a.hwnd, wmAppRefresh, 0, 0)
 	}()
@@ -884,49 +961,131 @@ func nativeWndProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 		a.hwnd = hwnd
 		a.createControls()
 		return 0
+
+	case wmNCCalcSize:
+		// Returning 0 removes the default OS text title bar cleanly.
+		// When maximized, clamp the client rect to the monitor work area (no taskbar bleed).
+		if wp != 0 && isMaximized(hwnd) {
+			r := (*rect)(unsafe.Pointer(lp))
+			hMon, _, _ := procMonitorFromWindow.Call(hwnd, monitorDefaultToNearest)
+			if hMon != 0 {
+				var mi monitorInfo
+				mi.CbSize = uint32(unsafe.Sizeof(mi))
+				if ok, _, _ := procGetMonitorInfoW.Call(hMon, uintptr(unsafe.Pointer(&mi))); ok != 0 {
+					*r = mi.RcWork
+				}
+			}
+		}
+		return 0
+
+	case wmNCHitTest:
+		sx := int32(int16(uint16(lp & 0xFFFF)))
+		sy := int32(int16(uint16((lp >> 16) & 0xFFFF)))
+		var wr rect
+		_, _, _ = procGetWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&wr)))
+		x := sx - wr.Left
+		y := sy - wr.Top
+		w := wr.Right - wr.Left
+		h := wr.Bottom - wr.Top
+
+		// 8-edge resize grip when not maximized
+		if !isMaximized(hwnd) {
+			b := a.px(6)
+			onL := x < b
+			onR := x >= w-b
+			onT := y < b
+			onB := y >= h-b
+			switch {
+			case onT && onL:
+				return htTopLeft
+			case onT && onR:
+				return htTopRight
+			case onB && onL:
+				return htBottomLeft
+			case onB && onR:
+				return htBottomRight
+			case onL:
+				return htLeft
+			case onR:
+				return htRight
+			case onT:
+				return htTop
+			case onB:
+				return htBottom
+			}
+		}
+
+		// Draggable empty space inside the top header or top sidebar logo strip
+		if y >= 0 && y < a.headerH() {
+			for _, hit := range a.hits {
+				if ptInRect(x, y, hit.r) {
+					return htClient
+				}
+			}
+			return htCaption
+		}
+		return htClient
+
+	case wmLButtonDblClk:
+		y := int32(int16(uint16((lp >> 16) & 0xFFFF)))
+		if y < a.headerH() {
+			a.toggleMaximize()
+			return 0
+		}
+
 	case wmEraseBkgnd:
 		return 1
+
 	case wmSize:
 		a.layoutControls()
 		a.invalidate()
 		return 0
+
 	case wmGetMinMaxInfo:
 		mmi := (*minMaxInfo)(unsafe.Pointer(lp))
-		mmi.PtMinTrackSize.X = a.px(960)
-		mmi.PtMinTrackSize.Y = a.px(640)
+		mmi.PtMinTrackSize.X = a.px(840)
+		mmi.PtMinTrackSize.Y = a.px(560)
 		return 0
+
 	case wmDpiChanged:
 		a.reloadDPI()
 		a.invalidate()
 		return 0
+
 	case wmCtlColorEdit, wmCtlColorStatic:
 		_, _, _ = procSetTextColor.Call(wp, colText)
 		_, _, _ = procSetBkColor.Call(wp, colSurface)
 		return a.brushEdit
+
 	case wmCommand:
 		id := uint32(wp & 0xFFFF)
 		code := uint32((wp >> 16) & 0xFFFF)
-		if id == idEditLibFlt && code == 0x0300 { // EN_CHANGE
+		if id == idEditLibFlt && code == 0x0300 {
 			a.invalidate()
 		}
 		return 0
+
 	case wmTimer:
 		if wp == timerRefresh {
 			a.updateTrayTip()
 			a.invalidate()
 		}
 		return 0
+
 	case wmAppRefresh, wmAppSearchOK, wmAppBatchOK, wmAppLibOK, wmAppToast, wmAppThumb:
 		a.updateTrayTip()
 		a.layoutControls()
 		a.invalidate()
 		return 0
+
 	case wmAppRestore:
 		a.restoreFromTray()
 		return 0
+
 	case wmAppQuit:
 		a.requestQuit()
 		return 0
+
 	case wmAppTray:
 		switch uint32(lp & 0xFFFF) {
 		case wmLButtonUp, wmLButtonDblClk:
@@ -935,19 +1094,29 @@ func nativeWndProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 			a.showTrayMenu()
 		}
 		return 0
+
 	case wmMouseMove:
 		a.mouseX = int32(int16(uint16(lp & 0xFFFF)))
 		a.mouseY = int32(int16(uint16((lp >> 16) & 0xFFFF)))
 		cursorID := uintptr(idcArrow)
+		newTip := ""
 		for _, h := range a.hits {
-			if ptInRect(a.mouseX, a.mouseY, h.r) && h.cursor {
-				cursorID = idcHand
+			if ptInRect(a.mouseX, a.mouseY, h.r) {
+				if h.cursor {
+					cursorID = idcHand
+				}
+				newTip = h.tip
 				break
 			}
 		}
 		cur, _, _ := procLoadCursorW.Call(0, cursorID)
 		_, _, _ = procSetCursor.Call(cur)
+		if newTip != a.hoverTip {
+			a.hoverTip = newTip
+			a.invalidate()
+		}
 		return 0
+
 	case wmLButtonDown:
 		x := int32(int16(uint16(lp & 0xFFFF)))
 		y := int32(int16(uint16((lp >> 16) & 0xFFFF)))
@@ -960,10 +1129,11 @@ func nativeWndProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 			}
 		}
 		return 0
+
 	case wmMouseWheel:
 		delta := int32(int16(uint16(wp >> 16)))
 		if a.maxScroll > 0 {
-			a.scrollY -= (delta / 120) * a.px(64)
+			a.scrollY -= (delta / 120) * a.px(84)
 			if a.scrollY < 0 {
 				a.scrollY = 0
 			}
@@ -974,6 +1144,7 @@ func nativeWndProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 			a.invalidate()
 		}
 		return 0
+
 	case wmClose:
 		if !a.quitting {
 			a.hideToTray()
@@ -981,9 +1152,11 @@ func nativeWndProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 		}
 		_, _, _ = procDestroyWindow.Call(hwnd)
 		return 0
+
 	case wmDestroy:
 		_, _, _ = procPostQuitMessage.Call(0)
 		return 0
+
 	case wmPaint:
 		a.paint()
 		return 0
@@ -996,34 +1169,93 @@ func ptInRect(x, y int32, r rect) bool {
 	return x >= r.Left && x <= r.Right && y >= r.Top && y <= r.Bottom
 }
 
-func (a *nativeApp) addHit(r rect, fn func()) {
-	a.hits = append(a.hits, hitItem{r: r, onClick: fn, cursor: true})
+func (a *nativeApp) addHit(r rect, tip string, fn func()) {
+	a.hits = append(a.hits, hitItem{r: r, tip: tip, onClick: fn, cursor: true})
+}
+
+func (a *nativeApp) drawIconBtn(hdc uintptr, r rect, icon, style, tip string, onClick func()) {
+	hovered := ptInRect(a.mouseX, a.mouseY, r)
+	fill := uintptr(colAlt)
+	bdr := uintptr(colBorder)
+	ic := uintptr(colText)
+	switch style {
+	case "primary":
+		fill, bdr, ic = colText, colText, colBG
+	case "outline":
+		fill, bdr, ic = colSurface, colBorder, colMuted
+		if hovered {
+			fill, bdr, ic = colAlt, colBorderH, colText
+		}
+	case "ghost":
+		fill, bdr, ic = colBar, colBar, colMuted
+		if hovered {
+			fill, bdr, ic = colAlt, colAlt, colText
+		}
+	case "ghost-header":
+		fill, bdr, ic = colBG, colBG, colMuted
+		if hovered {
+			fill, bdr, ic = colAlt, colAlt, colText
+		}
+	case "close":
+		fill, bdr, ic = colBG, colBG, colMuted
+		if hovered {
+			fill, bdr, ic = colAccent, colAccent, colText
+		}
+	case "accent":
+		fill, bdr, ic = colAccSoft, colAccBdr, colText
+		if hovered {
+			fill, bdr = colAccent, colAccent
+		}
+	case "danger":
+		fill, bdr, ic = colSurface, colBorder, colDanger
+		if hovered {
+			fill, bdr = colAccSoft, colAccBdr
+		}
+	case "active":
+		fill, bdr, ic = colAlt, colBorderH, colText
+	}
+	rad := a.px(8)
+	if style == "ghost-header" || style == "close" {
+		rad = a.px(6)
+	}
+	drawRoundBox(hdc, r, rad, fill, bdr)
+	inset := a.px(6)
+	if r.Right-r.Left <= a.px(32) {
+		inset = a.px(7)
+	}
+	drawIcon(hdc, icon, rect{r.Left + inset, r.Top + inset, r.Right - inset, r.Bottom - inset}, ic, a.stroke())
+	if onClick != nil {
+		a.addHit(r, tip, onClick)
+	}
 }
 
 func (a *nativeApp) drawBtn(hdc uintptr, r rect, label string, style string, onClick func()) {
-	fill := uintptr(colAlt)
-	bdr := uintptr(colBorder)
-	txt := uintptr(colText)
+	hovered := ptInRect(a.mouseX, a.mouseY, r)
+	fill, bdr, txt := uintptr(colAlt), uintptr(colBorder), uintptr(colText)
 	switch style {
 	case "primary":
 		fill, bdr, txt = colText, colText, colBG
 	case "outline":
 		fill, bdr, txt = colBG, colBorder, colText
+		if hovered {
+			fill, bdr = colAlt, colBorderH
+		}
 	case "accent":
 		fill, bdr, txt = colAccSoft, colAccBdr, colText
 	case "danger":
 		fill, bdr, txt = colSurface, colBorder, colDanger
-	case "active":
-		fill, bdr, txt = colAlt, colBorderH, colText
 	case "chip-active":
 		fill, bdr, txt = colText, colText, colBG
 	case "chip":
-		fill, bdr, txt = colAlt, colBorder, colMuted
+		fill, bdr, txt = colSurface, colBorder, colMuted
+		if hovered {
+			fill, bdr, txt = colAlt, colBorderH, colText
+		}
 	}
 	drawRoundBox(hdc, r, a.px(8), fill, bdr)
 	drawTextRect(hdc, a.fontBold, label, r, txt, dtCenter|dtVCenter|dtSingleLine)
 	if onClick != nil {
-		a.addHit(r, onClick)
+		a.addHit(r, "", onClick)
 	}
 }
 
@@ -1040,7 +1272,6 @@ func (a *nativeApp) paint() {
 	}
 	a.winW, a.winH = w, h
 
-	// Double-buffer for flicker-free native GDI rendering
 	memDC, _, _ := procCreateCompatibleDC.Call(hdcWin)
 	memBmp, _, _ := procCreateCompatibleBitmap.Call(hdcWin, uintptr(w), uintptr(h))
 	oldBmp, _, _ := procSelectObject.Call(memDC, memBmp)
@@ -1053,13 +1284,9 @@ func (a *nativeApp) paint() {
 	a.hits = a.hits[:0]
 	fillSolidRect(memDC, rect{0, 0, w, h}, colBG)
 
-	sb := a.px(228)
-	topH := a.px(62)
-
-	// Render scrollable content first, then overdraw fixed sidebar/header cleanly
-	contentR := rect{sb, topH, w, h}
-	fillSolidRect(memDC, contentR, colBG)
-	pad := a.px(24)
+	sb := a.sidebarW()
+	topH := a.headerH()
+	pad := a.px(18)
 	cx := sb + pad
 	cw := w - sb - pad*2
 	if cw < a.px(320) {
@@ -1069,17 +1296,17 @@ func (a *nativeApp) paint() {
 	var totalH int32
 	switch a.view {
 	case viewHome:
-		totalH = a.paintHome(memDC, cx, topH+a.px(18)-a.scrollY, cw)
+		totalH = a.paintHome(memDC, cx, topH+a.px(14)-a.scrollY, cw)
 	case viewQueue:
-		totalH = a.paintQueue(memDC, cx, topH+a.px(18)-a.scrollY, cw)
+		totalH = a.paintQueue(memDC, cx, topH+a.px(16)-a.scrollY, cw)
 	case viewBatch:
-		totalH = a.paintBatch(memDC, cx, topH+a.px(18)-a.scrollY, cw)
+		totalH = a.paintBatch(memDC, cx, topH+a.px(16)-a.scrollY, cw)
 	case viewLibrary:
-		totalH = a.paintLibrary(memDC, cx, topH+a.px(18)-a.scrollY, cw)
+		totalH = a.paintLibrary(memDC, cx, topH+a.px(16)-a.scrollY, cw)
 	case viewSettings:
-		totalH = a.paintSettings(memDC, cx, topH+a.px(18)-a.scrollY, cw)
+		totalH = a.paintSettings(memDC, cx, topH+a.px(16)-a.scrollY, cw)
 	}
-	viewH := h - topH - a.px(28)
+	viewH := h - topH - a.px(18)
 	if totalH > viewH {
 		a.maxScroll = totalH - viewH
 	} else {
@@ -1087,15 +1314,22 @@ func (a *nativeApp) paint() {
 		a.scrollY = 0
 	}
 
-	// Fixed Topbar
+	// Fixed dark borderless top header (no OS title text!)
 	fillSolidRect(memDC, rect{sb, 0, w, topH}, colBG)
 	fillSolidRect(memDC, rect{sb, topH - 1, w, topH}, colBorder)
 	a.paintTopbar(memDC, sb, topH, w)
 
-	// Fixed Sidebar
+	// Fixed sleek 64px icon-only rail
 	fillSolidRect(memDC, rect{0, 0, sb, h}, colBar)
 	fillSolidRect(memDC, rect{sb - 1, 0, sb, h}, colBorder)
 	a.paintSidebar(memDC, sb, h)
+
+	// Subtle outer 1px hairline border when windowed
+	if !isMaximized(a.hwnd) {
+		withPen(memDC, 1, colBorder, func() {
+			_, _, _ = procRectangle.Call(memDC, 0, 0, uintptr(w), uintptr(h))
+		})
+	}
 
 	// Toast notification (bottom-right)
 	a.mu.Lock()
@@ -1103,24 +1337,40 @@ func (a *nativeApp) paint() {
 	showToast := toast != "" && time.Now().Before(a.toastUntil)
 	a.mu.Unlock()
 	if showToast {
-		tw := a.px(340)
-		tr := rect{w - tw - a.px(20), h - a.px(52), w - a.px(20), h - a.px(16)}
+		tw := a.px(260)
+		tr := rect{w - tw - a.px(16), h - a.px(48), w - a.px(16), h - a.px(14)}
 		drawRoundBox(memDC, tr, a.px(8), colSurface, colBorderH)
-		drawTextRect(memDC, a.fontBody, toast, rect{tr.Left + a.px(12), tr.Top, tr.Right - a.px(12), tr.Bottom}, colText, dtVCenter|dtSingleLine|dtEndEllip)
+		drawTextRect(memDC, a.fontSmall, toast, rect{tr.Left + a.px(12), tr.Top, tr.Right - a.px(12), tr.Bottom}, colText, dtCenter|dtVCenter|dtSingleLine|dtEndEllip)
+	}
+
+	// Subtle hover tooltip pill (only while hovering an icon)
+	if a.hoverTip != "" {
+		tw := a.px(int32(len(a.hoverTip)*7 + 18))
+		tx := a.mouseX + a.px(14)
+		ty := a.mouseY + a.px(16)
+		if tx+tw > w-a.px(8) {
+			tx = w - tw - a.px(8)
+		}
+		if ty+a.px(26) > h-a.px(8) {
+			ty = a.mouseY - a.px(30)
+		}
+		tr := rect{tx, ty, tx + tw, ty + a.px(24)}
+		drawRoundBox(memDC, tr, a.px(6), colSurface, colBorderH)
+		drawTextRect(memDC, a.fontSmall, a.hoverTip, tr, colText, dtCenter|dtVCenter|dtSingleLine)
 	}
 
 	_, _, _ = procBitBlt.Call(hdcWin, 0, 0, uintptr(w), uintptr(h), memDC, 0, 0, srccopy)
 }
 
 func (a *nativeApp) paintSidebar(hdc uintptr, sb, h int32) {
-	pad := a.px(14)
-	// Brand
-	iconSz := a.px(30)
+	// Top KON Media mark icon only (zero text!)
+	iconSz := a.px(32)
+	ix := (sb - iconSz) / 2
 	if a.konIcon != nil {
-		drawDIB(hdc, a.konIcon, rect{pad + a.px(2), a.px(18), pad + a.px(2) + iconSz, a.px(18) + iconSz})
+		drawDIB(hdc, a.konIcon, rect{ix, a.px(11), ix + iconSz, a.px(11) + iconSz})
 	}
-	drawTextRect(hdc, a.fontBrand, "KON Media", rect{pad + iconSz + a.px(12), a.px(15), sb - a.px(10), a.px(38)}, colText, dtLeft|dtSingleLine)
-	drawTextRect(hdc, a.fontSmall, "Native · v"+a.version, rect{pad + iconSz + a.px(12), a.px(37), sb - a.px(10), a.px(53)}, colSubtle, dtLeft|dtSingleLine)
+	a.addHit(rect{0, 0, sb, a.headerH()}, "KON Media", func() { a.setView(viewHome) })
+	fillSolidRect(hdc, rect{a.px(12), a.headerH() - 1, sb - a.px(12), a.headerH()}, colBorder)
 
 	jobs := a.engine.ListJobs()
 	var activeCnt, pausedCnt int
@@ -1132,84 +1382,69 @@ func (a *nativeApp) paintSidebar(hdc uintptr, sb, h int32) {
 		}
 	}
 
-	items := []struct {
-		id, label string
-		badge     string
-		live      bool
+	navItems := []struct {
+		id, icon, tip string
+		badge         string
+		live          bool
 	}{
-		{viewHome, "Home & Search", "", false},
-		{viewQueue, "Queue", badgeText(activeCnt, pausedCnt), activeCnt > 0},
-		{viewBatch, "Batch / Playlist", "", false},
-		{viewLibrary, "Library", "", false},
-		{viewSettings, "Settings", "", false},
+		{viewHome, "home", "Discover & Search", "", false},
+		{viewQueue, "download", "Queue", badgeText(activeCnt, pausedCnt), activeCnt > 0},
+		{viewBatch, "batch", "Batch / Playlist", "", false},
+		{viewLibrary, "library", "Library", "", false},
+		{viewSettings, "settings", "Settings", "", false},
 	}
 
-	y := a.px(74)
-	for _, it := range items {
-		r := rect{pad, y, sb - pad, y + a.px(38)}
+	y := a.headerH() + a.px(14)
+	bsz := a.px(42)
+	bx := (sb - bsz) / 2
+	for _, it := range navItems {
+		r := rect{bx, y, bx + bsz, y + bsz}
 		active := a.view == it.id
+		hovered := ptInRect(a.mouseX, a.mouseY, r)
+		ic := uintptr(colMuted)
 		if active {
-			drawRoundBox(hdc, r, a.px(8), colAlt, colAlt)
-			fillSolidRect(hdc, rect{r.Left, r.Top + a.px(8), r.Left + a.px(3), r.Bottom - a.px(8)}, colAccent)
+			drawRoundBox(hdc, r, a.px(10), colAlt, colBorder)
+			fillSolidRect(hdc, rect{0, r.Top + a.px(9), a.px(3), r.Bottom - a.px(9)}, colAccent)
+			ic = colText
+		} else if hovered {
+			drawRoundBox(hdc, r, a.px(10), colSurface, colSurface)
+			ic = colText
 		}
-		col := uintptr(colMuted)
-		if active {
-			col = colText
-		}
-		drawTextRect(hdc, a.fontBold, it.label, rect{r.Left + a.px(14), r.Top, r.Right - a.px(36), r.Bottom}, col, dtVCenter|dtSingleLine)
+		drawIcon(hdc, it.icon, rect{r.Left + a.px(10), r.Top + a.px(10), r.Right - a.px(10), r.Bottom - a.px(10)}, ic, a.stroke())
 		if it.badge != "" {
-			br := rect{r.Right - a.px(36), r.Top + a.px(9), r.Right - a.px(8), r.Bottom - a.px(9)}
-			fillC, bdrC := uintptr(colSurface), uintptr(colBorder)
+			bc := uintptr(colBorderH)
 			if it.live {
-				fillC, bdrC = colAccSoft, colAccBdr
+				bc = colAccent
 			}
-			drawRoundBox(hdc, br, a.px(4), fillC, bdrC)
+			br := rect{r.Right - a.px(16), r.Top - a.px(2), r.Right + a.px(2), r.Top + a.px(14)}
+			drawRoundBox(hdc, br, a.px(8), bc, colBar)
 			drawTextRect(hdc, a.fontMonoS, it.badge, br, colText, dtCenter|dtVCenter|dtSingleLine)
 		}
 		id := it.id
-		a.addHit(r, func() { a.setView(id) })
-		y += a.px(42)
+		a.addHit(r, it.tip, func() { a.setView(id) })
+		y += bsz + a.px(8)
 	}
 
-	// Footer engine status + tray notice + Downloads / Quit
-	footTop := h - a.px(116)
-	fillSolidRect(hdc, rect{pad, footTop, sb - pad, footTop + 1}, colBorder)
-
-	ver, status, ready, ffReady, ffStatus, ffPct, ffBusy := a.engine.EngineState()
+	// Bottom: 3 compact status LED dots + Folder icon + Quit icon (zero text!)
+	_, _, ready, ffReady, _, _, _ := a.engine.EngineState()
 	ytCol := uintptr(colWarning)
-	ytTxt := "yt-dlp: " + status
 	if ready {
 		ytCol = colSuccess
-		if ver == "" {
-			ver = "ready"
-		}
-		ytTxt = "yt-dlp " + ver
 	}
 	ffCol := uintptr(colWarning)
-	ffTxt := "FFmpeg: " + ffStatus
 	if ffReady {
 		ffCol = colSuccess
-		ffTxt = "FFmpeg ready"
-	} else if ffBusy {
-		ffTxt = fmt.Sprintf("FFmpeg %d%%", ffPct)
 	}
+	ledY := h - a.px(110)
+	drawCircle(hdc, sb/2-a.px(12), ledY, a.px(3), ytCol)
+	drawCircle(hdc, sb/2, ledY, a.px(3), ffCol)
+	drawCircle(hdc, sb/2+a.px(12), ledY, a.px(3), colSuccess)
+	a.addHit(rect{a.px(10), ledY - a.px(8), sb - a.px(10), ledY + a.px(8)}, "yt-dlp · FFmpeg · Server", func() { a.setView(viewSettings) })
 
-	drawCircle(hdc, pad+a.px(8), footTop+a.px(18), a.px(4), ytCol)
-	drawTextRect(hdc, a.fontMonoS, ytTxt, rect{pad + a.px(18), footTop + a.px(10), sb - pad, footTop + a.px(26)}, colMuted, dtVCenter|dtSingleLine|dtEndEllip)
-
-	drawCircle(hdc, pad+a.px(8), footTop+a.px(36), a.px(4), ffCol)
-	drawTextRect(hdc, a.fontMonoS, ffTxt, rect{pad + a.px(18), footTop + a.px(28), sb - pad, footTop + a.px(44)}, colMuted, dtVCenter|dtSingleLine|dtEndEllip)
-
-	drawCircle(hdc, pad+a.px(8), footTop+a.px(54), a.px(4), colSuccess)
-	drawTextRect(hdc, a.fontMonoS, "Tray server active", rect{pad + a.px(18), footTop + a.px(46), sb - pad, footTop + a.px(62)}, colSubtle, dtVCenter|dtSingleLine|dtEndEllip)
-
-	btnY := footTop + a.px(72)
-	btnH := a.px(30)
-	quitW := a.px(58)
-	a.drawBtn(hdc, rect{pad, btnY, sb - pad - quitW - a.px(6), btnY + btnH}, "Downloads", "outline", func() {
+	a.drawIconBtn(hdc, rect{bx, h - a.px(96), bx + bsz, h - a.px(56)}, "folder", "ghost", "Downloads", func() {
 		_ = revealInExplorer(a.engine.GetDownloadDir(), false)
 	})
-	a.drawBtn(hdc, rect{sb - pad - quitW, btnY, sb - pad, btnY + btnH}, "Quit", "danger", func() {
+	a.drawIconBtn(hdc, rect{bx, h - a.px(50), bx + bsz, h - a.px(10)}, "power", "ghost", "Quit", func() {
 		a.requestQuit()
 	})
 }
@@ -1225,33 +1460,84 @@ func badgeText(active, paused int) string {
 }
 
 func (a *nativeApp) paintTopbar(hdc uintptr, sb, topH, w int32) {
-	pad := a.px(24)
-	cw := w - sb - pad*2
-	if a.view == viewHome {
-		sw := minI32(cw-a.px(250), a.px(640))
-		sr := rect{sb + pad, a.px(13), sb + pad + sw + a.px(24), a.px(49)}
-		drawRoundBox(hdc, sr, a.px(8), colSurface, colBorder)
-		a.drawBtn(hdc, rect{sr.Right + a.px(8), a.px(13), sr.Right + a.px(88), a.px(49)}, "Search", "primary", func() {
-			a.triggerSearch(getEditText(a.editSearch))
-		})
-	} else {
-		titles := map[string]string{
-			viewQueue:    "Download Queue",
-			viewBatch:    "Batch & Playlist",
-			viewLibrary:  "Library",
-			viewSettings: "Settings",
-		}
-		drawTextRect(hdc, a.fontTitle, titles[a.view], rect{sb + pad, 0, sb + pad + a.px(320), topH}, colText, dtVCenter|dtSingleLine)
+	pad := a.px(18)
+	// Window controls right cluster: custom crisp vector —, □/❐, × (zero title text!)
+	btnW := a.px(42)
+	btnH := topH - a.px(12)
+	by := a.px(6)
+	rx := w - a.px(6)
+	a.drawIconBtn(hdc, rect{rx - btnW, by, rx, by + btnH}, "close", "close", "Hide to tray", func() {
+		a.hideToTray()
+	})
+	rx -= btnW + a.px(2)
+	maxIc := "max"
+	maxTip := "Maximize"
+	if isMaximized(a.hwnd) {
+		maxIc = "restore"
+		maxTip = "Restore"
 	}
-	a.drawBtn(hdc, rect{w - pad - a.px(108), a.px(14), w - pad, a.px(48)}, "Open folder", "outline", func() {
+	a.drawIconBtn(hdc, rect{rx - btnW, by, rx, by + btnH}, maxIc, "ghost-header", maxTip, func() {
+		a.toggleMaximize()
+	})
+	rx -= btnW + a.px(2)
+	a.drawIconBtn(hdc, rect{rx - btnW, by, rx, by + btnH}, "min", "ghost-header", "Minimize", func() {
+		_, _, _ = procPostMessageW.Call(a.hwnd, wmSysCommand, scMinimize, 0)
+	})
+	rx -= btnW + a.px(8)
+	fillSolidRect(hdc, rect{rx, a.px(16), rx + 1, topH - a.px(16)}, colBorder)
+	rx -= a.px(8)
+
+	// Folder icon
+	a.drawIconBtn(hdc, rect{rx - a.px(36), a.px(9), rx, topH - a.px(9)}, "folder", "ghost-header", "Open folder", func() {
 		_ = revealInExplorer(a.engine.GetDownloadDir(), false)
 	})
+	rx -= a.px(42)
+
+	// Live speed pill when actively downloading
+	jobs := a.engine.ListJobs()
+	var spd int64
+	for _, j := range jobs {
+		if j.Status == StatusDownloading {
+			spd += j.SpeedBPS
+		}
+	}
+	if spd > 0 {
+		spTxt := formatBytes(spd) + "/s"
+		sw := a.px(86)
+		sr := rect{rx - sw, a.px(14), rx, topH - a.px(14)}
+		drawRoundBox(hdc, sr, a.px(6), colSurface, colBorder)
+		drawTextRect(hdc, a.fontMonoS, spTxt, sr, colSuccess, dtCenter|dtVCenter|dtSingleLine)
+	}
+
+	// Home search bar (no text button — crisp lens + paste icons!)
+	if a.view == viewHome {
+		rightCluster := a.px(192)
+		searchMaxW := minI32(w-sb-pad-rightCluster-a.px(110), a.px(580))
+		if searchMaxW > a.px(120) {
+			sr := rect{sb + pad, a.px(9), sb + pad + searchMaxW, topH - a.px(9)}
+			drawRoundBox(hdc, sr, a.px(8), colSurface, colBorder)
+			a.drawIconBtn(hdc, rect{sr.Right + a.px(6), sr.Top, sr.Right + a.px(42), sr.Bottom}, "search", "primary", "Search", func() {
+				a.triggerSearch(getEditText(a.editSearch))
+			})
+			a.drawIconBtn(hdc, rect{sr.Right + a.px(48), sr.Top, sr.Right + a.px(84), sr.Bottom}, "paste", "outline", "Paste URL", func() {
+				txt := strings.TrimSpace(getClipboardText())
+				if txt != "" {
+					setEditText(a.editSearch, txt)
+					a.triggerSearch(txt)
+				}
+			})
+		}
+	} else {
+		ic := map[string]string{viewQueue: "download", viewBatch: "batch", viewLibrary: "library", viewSettings: "settings"}[a.view]
+		drawIcon(hdc, ic, rect{sb + pad, a.px(16), sb + pad + a.px(22), a.px(38)}, colText, a.stroke())
+	}
 }
 
 func (a *nativeApp) paintHome(hdc uintptr, x, y, w int32) int32 {
 	startY := y
-	ver, status, ready, ffReady, ffStatus, ffPct, ffBusy := a.engine.EngineState()
+	ver, status, ready, ffReady, _, ffPct, ffBusy := a.engine.EngineState()
 	a.mu.Lock()
+	activeCat := a.activeCat
 	searchMode := a.searchMode
 	searchQuery := a.searchQuery
 	searchBusy := a.searchBusy
@@ -1261,250 +1547,224 @@ func (a *nativeApp) paintHome(hdc uintptr, x, y, w int32) int32 {
 	dismiss := a.dismissClip
 	a.mu.Unlock()
 
-	if searchMode {
-		drawTextRect(hdc, a.fontMono, fmt.Sprintf("Results for \"%s\" (%d)", searchQuery, len(results)), rect{x, y, x + w - a.px(140), y + a.px(30)}, colMuted, dtVCenter|dtSingleLine|dtEndEllip)
-		a.drawBtn(hdc, rect{x + w - a.px(124), y, x + w, y + a.px(30)}, "Back to Home", "outline", func() {
-			a.mu.Lock()
-			a.searchMode = false
-			a.scrollY = 0
-			a.mu.Unlock()
-			a.layoutControls()
-			a.invalidate()
-		})
-		y += a.px(42)
-		if searchBusy {
-			drawTextRect(hdc, a.fontBody, "Searching YouTube…", rect{x, y, x + w, y + a.px(40)}, colMuted, dtVCenter|dtSingleLine)
-			return (y + a.px(60)) - startY
-		}
-		if searchErr != "" {
-			drawTextRect(hdc, a.fontBody, searchErr, rect{x, y, x + w, y + a.px(40)}, colDanger, dtVCenter|dtSingleLine)
-			return (y + a.px(60)) - startY
-		}
-		cols := int32(3)
-		if w < a.px(760) {
-			cols = 2
-		}
-		gap := a.px(14)
-		cardW := (w - gap*(cols-1)) / cols
-		thumbH := int32(float64(cardW) * 9.0 / 16.0)
-		cardH := thumbH + a.px(92)
-		for i, it := range results {
-			col := int32(i) % cols
-			row := int32(i) / cols
-			cx := x + col*(cardW+gap)
-			cy := y + row*(cardH+gap)
-			if cy+cardH >= a.px(40) && cy <= a.winH {
-				a.mu.Lock()
-				dib := a.thumbs[it.ThumbnailURL]
-				a.mu.Unlock()
-				tr := rect{cx, cy, cx + cardW, cy + thumbH}
-				drawRoundBox(hdc, tr, a.px(8), colSurface, colBorder)
-				if dib != nil {
-					drawDIB(hdc, dib, tr)
-				}
-				if it.DurationSec > 0 {
-					dur := formatDur(it.DurationSec)
-					dr := rect{tr.Right - a.px(56), tr.Bottom - a.px(24), tr.Right - a.px(6), tr.Bottom - a.px(6)}
-					fillSolidRect(hdc, dr, colBlack)
-					drawTextRect(hdc, a.fontMonoS, dur, dr, colText, dtCenter|dtVCenter|dtSingleLine)
-				}
-				item := it
-				a.addHit(tr, func() { a.enqueueURL(item.URL, item.Title, item.ThumbnailURL, appFormats[a.quickFmtIdx]) })
-				drawTextRect(hdc, a.fontBold, it.Title, rect{cx, cy + thumbH + a.px(6), cx + cardW, cy + thumbH + a.px(44)}, colText, dtLeft|dtWordBreak|dtEndEllip)
-				drawTextRect(hdc, a.fontSmall, it.Uploader, rect{cx, cy + thumbH + a.px(48), cx + cardW - a.px(140), cy + thumbH + a.px(74)}, colMuted, dtVCenter|dtSingleLine|dtEndEllip)
-				a.drawBtn(hdc, rect{cx + cardW - a.px(136), cy + thumbH + a.px(48), cx + cardW - a.px(76), cy + thumbH + a.px(78)}, "Watch", "outline", func() {
-					a.watchOnline(item.URL, item.Title, false)
-				})
-				a.drawBtn(hdc, rect{cx + cardW - a.px(70), cy + thumbH + a.px(48), cx + cardW, cy + thumbH + a.px(78)}, "Get", "primary", func() {
-					a.enqueueURL(item.URL, item.Title, item.ThumbnailURL, appFormats[a.quickFmtIdx])
-				})
-				fillSolidRect(hdc, rect{cx, cy + cardH - 1, cx + cardW, cy + cardH}, colBorder)
-			}
-		}
-		rows := (int32(len(results)) + cols - 1) / cols
-		return (y + rows*(cardH+gap)) - startY
-	}
-
-	// Clipboard banner
+	// Clipboard banner (compact, icon-driven)
 	if clip != "" && clip != dismiss {
-		br := rect{x, y, x + w, y + a.px(44)}
+		br := rect{x, y, x + w, y + a.px(36)}
 		drawRoundBox(hdc, br, a.px(8), colSurface, colAccBdr)
-		drawTextRect(hdc, a.fontMonoS, "Copied link: "+clip, rect{br.Left + a.px(14), br.Top, br.Right - a.px(228), br.Bottom}, colMuted, dtVCenter|dtSingleLine|dtEndEllip)
-		a.drawBtn(hdc, rect{br.Right - a.px(216), br.Top + a.px(7), br.Right - a.px(154), br.Bottom - a.px(7)}, "MP3", "outline", func() {
+		drawIcon(hdc, "link", rect{br.Left + a.px(10), br.Top + a.px(8), br.Left + a.px(30), br.Bottom - a.px(8)}, colAccent, a.stroke())
+		drawTextRect(hdc, a.fontMonoS, clip, rect{br.Left + a.px(36), br.Top, br.Right - a.px(130), br.Bottom}, colMuted, dtVCenter|dtSingleLine|dtEndEllip)
+		a.drawIconBtn(hdc, rect{br.Right - a.px(116), br.Top + a.px(4), br.Right - a.px(84), br.Bottom - a.px(4)}, "music", "outline", "MP3", func() {
 			a.dismissClip = clip
 			a.enqueueURL(clip, clip, "", formatByID("audio_mp3"))
 		})
-		a.drawBtn(hdc, rect{br.Right - a.px(146), br.Top + a.px(7), br.Right - a.px(48), br.Bottom - a.px(7)}, "Download", "primary", func() {
+		a.drawIconBtn(hdc, rect{br.Right - a.px(78), br.Top + a.px(4), br.Right - a.px(44), br.Bottom - a.px(4)}, "download", "primary", "Download", func() {
 			a.dismissClip = clip
 			a.enqueueURL(clip, clip, "", appFormats[a.quickFmtIdx])
 		})
-		a.drawBtn(hdc, rect{br.Right - a.px(40), br.Top + a.px(7), br.Right - a.px(8), br.Bottom - a.px(7)}, "×", "outline", func() {
+		a.drawIconBtn(hdc, rect{br.Right - a.px(38), br.Top + a.px(4), br.Right - a.px(6), br.Bottom - a.px(4)}, "close", "outline", "Dismiss", func() {
 			a.mu.Lock()
 			a.dismissClip = a.clipURL
 			a.mu.Unlock()
 			a.layoutControls()
 			a.invalidate()
 		})
-		y += a.px(56)
+		y += a.px(44)
 	}
 
-	// FFmpeg setup banner
+	// Compact FFmpeg bar only when missing
 	if !ffReady {
-		br := rect{x, y, x + w, y + a.px(44)}
+		br := rect{x, y, x + w, y + a.px(36)}
 		drawRoundBox(hdc, br, a.px(8), colWarnBg, colWarning)
-		drawTextRect(hdc, a.fontBody, "FFmpeg isn't installed yet. Install once to unlock 1080p/4K merging, MP3 320k, thumbnails, and subtitles.", rect{br.Left + a.px(14), br.Top, br.Right - a.px(140), br.Bottom}, colText, dtVCenter|dtSingleLine|dtEndEllip)
-		lbl := "Install FFmpeg"
+		drawIcon(hdc, "cpu", rect{br.Left + a.px(10), br.Top + a.px(8), br.Left + a.px(30), br.Bottom - a.px(8)}, colWarning, a.stroke())
+		txt := "FFmpeg"
 		if ffBusy {
-			lbl = fmt.Sprintf("Installing %d%%", ffPct)
+			txt = fmt.Sprintf("FFmpeg %d%%", ffPct)
 		}
-		a.drawBtn(hdc, rect{br.Right - a.px(128), br.Top + a.px(7), br.Right - a.px(10), br.Bottom - a.px(7)}, lbl, "accent", func() {
+		drawTextRect(hdc, a.fontMonoS, txt, rect{br.Left + a.px(36), br.Top, br.Right - a.px(56), br.Bottom}, colText, dtVCenter|dtSingleLine)
+		a.drawIconBtn(hdc, rect{br.Right - a.px(44), br.Top + a.px(4), br.Right - a.px(6), br.Bottom - a.px(4)}, "download", "accent", "Install FFmpeg", func() {
 			if !ffBusy {
 				a.installFFmpegAsync()
 			}
 		})
-		y += a.px(56)
+		y += a.px(44)
 	}
 
-	// 4 Stat cards
+	// 1. Compact 4-tile icon + metric strip (zero verbose text!)
 	jobs := a.engine.ListJobs()
-	var activeCnt, pausedCnt int
-	var totalSpd int64
+	var activeCnt int
+	var spd int64
 	for _, j := range jobs {
 		if j.Status == StatusDownloading || j.Status == StatusQueued || j.Status == StatusMerging {
 			activeCnt++
-			totalSpd += j.SpeedBPS
-		} else if j.Status == StatusPaused {
-			pausedCnt++
+			spd += j.SpeedBPS
 		}
 	}
 	stats := a.engine.GetLibraryStats()
-	gap := a.px(12)
+	gap := a.px(10)
 	sw := (w - gap*3) / 4
-	sh := a.px(80)
-	cards := []struct{ lbl, val, sub string }{
-		{"Active queue", fmt.Sprintf("%d", activeCnt), queueSub(activeCnt, pausedCnt, totalSpd)},
-		{"Saved media", fmt.Sprintf("%d", stats.TotalFiles), fmt.Sprintf("%d video · %d audio", stats.VideoCount, stats.AudioCount)},
-		{"Storage used", formatBytes(stats.TotalBytes), shortFolder(a.engine.GetDownloadDir())},
-		{"Media engine", engineHead(ready, ver, status), ffSub(ffReady, ffBusy, ffPct, ffStatus)},
+	sh := a.px(48)
+	tiles := []struct {
+		icon, val string
+		col       uintptr
+		target    string
+	}{
+		{"download", fmt.Sprintf("%d", activeCnt), colText, viewQueue},
+		{"library", fmt.Sprintf("%d", stats.TotalFiles), colText, viewLibrary},
+		{"disk", formatBytes(stats.TotalBytes), colText, viewLibrary},
+		{"cpu", engineHead(ready, ver, status), colText, viewSettings},
 	}
-	for i, c := range cards {
-		cr := rect{x + int32(i)*(sw+gap), y, x + int32(i)*(sw+gap) + sw, y + sh}
-		drawRoundBox(hdc, cr, a.px(10), colSurface, colBorder)
-		drawTextRect(hdc, a.fontSmall, c.lbl, rect{cr.Left + a.px(14), cr.Top + a.px(10), cr.Right - a.px(14), cr.Top + a.px(26)}, colMuted, dtLeft|dtSingleLine)
-		fnt := a.fontStat
-		if i == 3 {
-			fnt = a.fontTitle
-		}
-		drawTextRect(hdc, fnt, c.val, rect{cr.Left + a.px(14), cr.Top + a.px(26), cr.Right - a.px(14), cr.Top + a.px(56)}, colText, dtVCenter|dtSingleLine|dtEndEllip)
-		drawTextRect(hdc, a.fontMonoS, c.sub, rect{cr.Left + a.px(14), cr.Top + a.px(56), cr.Right - a.px(14), cr.Bottom - a.px(6)}, colSubtle, dtLeft|dtSingleLine|dtEndEllip)
+	if activeCnt > 0 && spd > 0 {
+		tiles[0].val = fmt.Sprintf("%d · %s/s", activeCnt, formatBytes(spd))
+		tiles[0].col = colSuccess
 	}
-	y += sh + a.px(14)
+	for i, t := range tiles {
+		tr := rect{x + int32(i)*(sw+gap), y, x + int32(i)*(sw+gap) + sw, y + sh}
+		drawRoundBox(hdc, tr, a.px(8), colSurface, colBorder)
+		drawIcon(hdc, t.icon, rect{tr.Left + a.px(12), tr.Top + a.px(14), tr.Left + a.px(32), tr.Bottom - a.px(14)}, colMuted, a.stroke())
+		drawTextRect(hdc, a.fontStat, t.val, rect{tr.Left + a.px(40), tr.Top, tr.Right - a.px(12), tr.Bottom}, t.col, dtVCenter|dtSingleLine|dtEndEllip)
+		tgt := t.target
+		a.addHit(tr, "", func() { a.setView(tgt) })
+	}
+	y += sh + a.px(10)
 
-	// Main 2-column grid
-	leftW := int32(float64(w-a.px(16)) * 0.60)
-	rightX := x + leftW + a.px(16)
-	rightW := w - leftW - a.px(16)
+	// 2. Compact Quick Grab bar (icon + URL input + quality pill + Play icon + Download icon)
+	qw := w - a.px(196)
+	qr := rect{x, y, x + qw, y + a.px(38)}
+	drawRoundBox(hdc, qr, a.px(8), colSurface, colBorder)
+	drawIcon(hdc, "link", rect{qr.Left + a.px(10), qr.Top + a.px(10), qr.Left + a.px(28), qr.Bottom - a.px(10)}, colMuted, a.stroke())
 
-	// Quick link download panel
-	qp := rect{x, y, x + leftW, y + a.px(104)}
-	drawRoundBox(hdc, qp, a.px(10), colSurface, colBorder)
-	drawTextRect(hdc, a.fontBold, "Quick link download", rect{qp.Left + a.px(16), qp.Top + a.px(12), qp.Right - a.px(16), qp.Top + a.px(34)}, colText, dtLeft|dtSingleLine)
-	drawTextRect(hdc, a.fontSmall, "YouTube, TikTok, X, Instagram & 1,000+ sites", rect{qp.Left + a.px(16), qp.Top + a.px(14), qp.Right - a.px(16), qp.Top + a.px(34)}, colSubtle, dtRight|dtSingleLine)
-
-	er := rect{qp.Left + a.px(16), qp.Top + a.px(44), qp.Right - a.px(286), qp.Top + a.px(80)}
-	drawRoundBox(hdc, er, a.px(8), colSurface, colBorder)
-	fmtOpt := appFormats[a.quickFmtIdx]
-	a.drawBtn(hdc, rect{er.Right + a.px(8), er.Top, er.Right + a.px(106), er.Bottom}, fmtOpt.Label, "outline", func() {
+	fmtLbl := shortFmtLabel(appFormats[a.quickFmtIdx].ID)
+	a.drawBtn(hdc, rect{qr.Right + a.px(8), y, qr.Right + a.px(84), y + a.px(38)}, fmtLbl, "outline", func() {
 		a.quickFmtIdx = (a.quickFmtIdx + 1) % len(appFormats)
 		a.invalidate()
 	})
-	a.drawBtn(hdc, rect{er.Right + a.px(114), er.Top, er.Right + a.px(178), er.Bottom}, "Watch", "outline", func() {
+	a.drawIconBtn(hdc, rect{qr.Right + a.px(92), y, qr.Right + a.px(138), y + a.px(38)}, "play", "outline", "Watch", func() {
 		u := strings.TrimSpace(getEditText(a.editQuick))
 		if u == "" {
-			a.toast("Paste a video URL first")
+			u = strings.TrimSpace(getClipboardText())
+		}
+		if u == "" {
+			a.toast("Paste URL")
 			return
 		}
 		a.watchOnline(u, u, appFormats[a.quickFmtIdx].IsAudio)
 	})
-	a.drawBtn(hdc, rect{er.Right + a.px(186), er.Top, qp.Right - a.px(16), er.Bottom}, "Download", "primary", func() {
+	a.drawIconBtn(hdc, rect{qr.Right + a.px(146), y, x + w, y + a.px(38)}, "download", "primary", "Download", func() {
 		a.quickDownload()
 	})
+	y += a.px(48)
 
-	// Quick explore panel
-	ep := rect{x, qp.Bottom + a.px(14), x + leftW, qp.Bottom + a.px(124)}
-	drawRoundBox(hdc, ep, a.px(10), colSurface, colBorder)
-	drawTextRect(hdc, a.fontBold, "Quick explore", rect{ep.Left + a.px(16), ep.Top + a.px(12), ep.Right - a.px(16), ep.Top + a.px(34)}, colText, dtLeft|dtSingleLine)
-	drawTextRect(hdc, a.fontSmall, "Click to search YouTube", rect{ep.Left + a.px(16), ep.Top + a.px(14), ep.Right - a.px(16), ep.Top + a.px(34)}, colSubtle, dtRight|dtSingleLine)
-	cats := []struct{ lbl, q string }{
-		{"Music & Lofi", "lofi hip hop mix"},
-		{"4K Nature", "4k nature documentary"},
-		{"Anime", "anime opening hd"},
-		{"Tech", "tech review 2026"},
-		{"Podcasts", "podcast full episode"},
-		{"Gaming", "gaming highlights"},
-	}
-	cxChip := ep.Left + a.px(16)
-	cyChip := ep.Top + a.px(44)
-	for _, c := range cats {
-		cwChip := a.px(int32(len(c.lbl)*8 + 26))
-		if cxChip+cwChip > ep.Right-a.px(12) {
-			cxChip = ep.Left + a.px(16)
-			cyChip += a.px(38)
+	// 3. Icon category strip (fills Home dynamically!)
+	cxChip := x
+	for _, cat := range discoverCats {
+		cwChip := a.px(46)
+		st := "outline"
+		if !searchMode && activeCat == cat.id {
+			st = "primary"
 		}
-		q := c.q
-		a.drawBtn(hdc, rect{cxChip, cyChip, cxChip + cwChip, cyChip + a.px(30)}, c.lbl, "chip", func() {
-			setEditText(a.editSearch, q)
-			a.triggerSearch(q)
+		cid, cq := cat.id, cat.query
+		a.drawIconBtn(hdc, rect{cxChip, y, cxChip + cwChip, y + a.px(34)}, cat.icon, st, cat.label, func() {
+			setEditText(a.editSearch, "")
+			a.loadFeed(cid, cq, false)
 		})
 		cxChip += cwChip + a.px(8)
 	}
+	if searchMode {
+		a.drawIconBtn(hdc, rect{cxChip + a.px(4), y, cxChip + a.px(44), y + a.px(34)}, "back", "outline", "Back", func() {
+			setEditText(a.editSearch, "")
+			a.loadFeed(discoverCats[0].id, discoverCats[0].query, false)
+		})
+		drawTextRect(hdc, a.fontMonoS, searchQuery, rect{cxChip + a.px(54), y, x + w - a.px(44), y + a.px(34)}, colMuted, dtVCenter|dtSingleLine|dtEndEllip)
+	}
+	a.drawIconBtn(hdc, rect{x + w - a.px(36), y, x + w, y + a.px(34)}, "refresh", "outline", "Refresh", func() {
+		q := searchQuery
+		if q == "" {
+			q = discoverCats[0].query
+		}
+		a.loadFeed(activeCat, q, searchMode)
+	})
+	y += a.px(44)
 
-	// Recent downloads panel (right column)
-	rp := rect{rightX, y, rightX + rightW, ep.Bottom}
-	drawRoundBox(hdc, rp, a.px(10), colSurface, colBorder)
-	drawTextRect(hdc, a.fontBold, "Recent downloads", rect{rp.Left + a.px(16), rp.Top + a.px(12), rp.Right - a.px(80), rp.Top + a.px(34)}, colText, dtLeft|dtSingleLine)
-	vr := rect{rp.Right - a.px(74), rp.Top + a.px(10), rp.Right - a.px(12), rp.Top + a.px(34)}
-	drawTextRect(hdc, a.fontSmall, "View all", vr, colMuted, dtRight|dtVCenter|dtSingleLine)
-	a.addHit(vr, func() { a.setView(viewLibrary) })
-	if len(stats.Recent) == 0 {
-		drawTextRect(hdc, a.fontBody, "No saved files yet", rect{rp.Left + a.px(16), rp.Top + a.px(40), rp.Right - a.px(16), rp.Bottom - a.px(16)}, colSubtle, dtCenter|dtVCenter|dtSingleLine)
-	} else {
-		ry := rp.Top + a.px(42)
-		for _, it := range stats.Recent {
-			if ry+a.px(34) > rp.Bottom-a.px(8) {
-				break
+	// 4. Full-viewport responsive visual video grid (zero dead space!)
+	if searchBusy {
+		// Draw subtle skeleton cards while loading so it looks instant & alive!
+		cols := a.gridCols(w)
+		cgap := a.px(12)
+		cardW := (w - cgap*(cols-1)) / cols
+		thumbH := int32(float64(cardW) * 9.0 / 16.0)
+		cardH := thumbH + a.px(66)
+		for i := int32(0); i < cols*2; i++ {
+			col := i % cols
+			row := i / cols
+			cx := x + col*(cardW+cgap)
+			cy := y + row*(cardH+cgap)
+			tr := rect{cx, cy, cx + cardW, cy + thumbH}
+			drawRoundBox(hdc, tr, a.px(8), colSurface, colBorder)
+			drawIcon(hdc, "play", rect{(tr.Left+tr.Right)/2 - a.px(12), (tr.Top+tr.Bottom)/2 - a.px(12), (tr.Left+tr.Right)/2 + a.px(12), (tr.Top+tr.Bottom)/2 + a.px(12)}, colBorderH, a.stroke())
+			fillSolidRect(hdc, rect{cx, cy + thumbH + a.px(10), cx + cardW*3/4, cy + thumbH + a.px(22)}, colSurface)
+			fillSolidRect(hdc, rect{cx, cy + thumbH + a.px(30), cx + cardW/3, cy + thumbH + a.px(40)}, colAlt)
+		}
+		return (y + 2*(cardH+cgap)) - startY
+	}
+	if searchErr != "" {
+		drawTextRect(hdc, a.fontBody, searchErr, rect{x, y, x + w, y + a.px(40)}, colDanger, dtVCenter|dtSingleLine)
+		return (y + a.px(60)) - startY
+	}
+
+	cols := a.gridCols(w)
+	cgap := a.px(12)
+	cardW := (w - cgap*(cols-1)) / cols
+	thumbH := int32(float64(cardW) * 9.0 / 16.0)
+	cardH := thumbH + a.px(68)
+	for i, it := range results {
+		col := int32(i) % cols
+		row := int32(i) / cols
+		cx := x + col*(cardW+cgap)
+		cy := y + row*(cardH+cgap)
+		if cy+cardH >= a.headerH()-a.px(10) && cy <= a.winH {
+			dib := a.getThumb(it.ThumbnailURL, it.ID)
+			if dib == nil {
+				a.fetchThumbAsync(it.ThumbnailURL, it.ID)
 			}
-			rowR := rect{rp.Left + a.px(12), ry, rp.Right - a.px(12), ry + a.px(32)}
-			drawTextRect(hdc, a.fontBody, it.Name, rect{rowR.Left + a.px(4), rowR.Top, rowR.Right - a.px(70), rowR.Bottom}, colText, dtVCenter|dtSingleLine|dtEndEllip)
-			drawTextRect(hdc, a.fontMonoS, formatBytes(it.SizeBytes), rect{rowR.Right - a.px(66), rowR.Top, rowR.Right, rowR.Bottom}, colSubtle, dtRight|dtVCenter|dtSingleLine)
-			full := filepath.Join(a.engine.GetDownloadDir(), it.Name)
-			a.addHit(rowR, func() { _ = openWithDefaultPlayer(full) })
-			fillSolidRect(hdc, rect{rowR.Left, rowR.Bottom, rowR.Right, rowR.Bottom + 1}, colBorder)
-			ry += a.px(35)
+			tr := rect{cx, cy, cx + cardW, cy + thumbH}
+			drawRoundBox(hdc, tr, a.px(8), colSurface, colBorder)
+			if dib != nil {
+				drawDIB(hdc, dib, rect{tr.Left + 1, tr.Top + 1, tr.Right - 1, tr.Bottom - 1})
+			} else {
+				drawIcon(hdc, "play", rect{(tr.Left+tr.Right)/2 - a.px(11), (tr.Top+tr.Bottom)/2 - a.px(11), (tr.Left+tr.Right)/2 + a.px(11), (tr.Top+tr.Bottom)/2 + a.px(11)}, colSubtle, a.stroke())
+			}
+			if it.DurationSec > 0 {
+				dur := formatDur(it.DurationSec)
+				dr := rect{tr.Right - a.px(52), tr.Bottom - a.px(22), tr.Right - a.px(6), tr.Bottom - a.px(6)}
+				fillSolidRect(hdc, dr, colBlack)
+				drawTextRect(hdc, a.fontMonoS, dur, dr, colText, dtCenter|dtVCenter|dtSingleLine)
+			}
+			item := it
+			a.addHit(tr, "Download", func() { a.enqueueURL(item.URL, item.Title, item.ThumbnailURL, appFormats[a.quickFmtIdx]) })
+			drawTextRect(hdc, a.fontBold, it.Title, rect{cx, cy + thumbH + a.px(6), cx + cardW - a.px(74), cy + thumbH + a.px(42)}, colText, dtLeft|dtWordBreak|dtEndEllip)
+			drawTextRect(hdc, a.fontSmall, it.Uploader, rect{cx, cy + thumbH + a.px(44), cx + cardW - a.px(74), cy + thumbH + a.px(62)}, colSubtle, dtVCenter|dtSingleLine|dtEndEllip)
+			// Crisp icon-only Watch + Download buttons
+			a.drawIconBtn(hdc, rect{cx + cardW - a.px(68), cy + thumbH + a.px(10), cx + cardW - a.px(38), cy + thumbH + a.px(40)}, "play", "outline", "Watch", func() {
+				a.watchOnline(item.URL, item.Title, false)
+			})
+			a.drawIconBtn(hdc, rect{cx + cardW - a.px(32), cy + thumbH + a.px(10), cx + cardW, cy + thumbH + a.px(40)}, "download", "primary", "Download", func() {
+				a.enqueueURL(item.URL, item.Title, item.ThumbnailURL, appFormats[a.quickFmtIdx])
+			})
+			fillSolidRect(hdc, rect{cx, cy + cardH - 1, cx + cardW, cy + cardH}, colBorder)
 		}
 	}
+	rows := (int32(len(results)) + cols - 1) / cols
+	return (y + rows*(cardH+cgap) + a.px(12)) - startY
+}
 
-	// Bottom 3 workflow cards
-	by := ep.Bottom + a.px(14)
-	bw := (w - a.px(24)) / 3
-	bh := a.px(88)
-	actions := []struct {
-		title, desc, target string
-	}{
-		{"Batch & Playlist", "Paste a YouTube playlist or up to 100 links and queue them all at once.", viewBatch},
-		{"Queue Controls", "Pause/resume anytime, run up to 4 parallel downloads, and track live speed.", viewQueue},
-		{"Tray & Server", fmt.Sprintf("Always runs %s in the tray when you close the window.", a.serverAddr), viewSettings},
+func (a *nativeApp) gridCols(w int32) int32 {
+	if w >= a.px(1180) {
+		return 4
 	}
-	for i, ac := range actions {
-		ar := rect{x + int32(i)*(bw+a.px(12)), by, x + int32(i)*(bw+a.px(12)) + bw, by + bh}
-		drawRoundBox(hdc, ar, a.px(10), colSurface, colBorder)
-		drawTextRect(hdc, a.fontBold, ac.title, rect{ar.Left + a.px(16), ar.Top + a.px(14), ar.Right - a.px(16), ar.Top + a.px(36)}, colText, dtLeft|dtSingleLine)
-		drawTextRect(hdc, a.fontSmall, ac.desc, rect{ar.Left + a.px(16), ar.Top + a.px(40), ar.Right - a.px(16), ar.Bottom - a.px(10)}, colMuted, dtLeft|dtWordBreak)
-		t := ac.target
-		a.addHit(ar, func() { a.setView(t) })
+	if w >= a.px(820) {
+		return 3
 	}
-
-	return (by + bh + a.px(20)) - startY
+	return 2
 }
 
 func (a *nativeApp) paintQueue(hdc uintptr, x, y, w int32) int32 {
@@ -1518,38 +1778,39 @@ func (a *nativeApp) paintQueue(hdc uintptr, x, y, w int32) int32 {
 			spd += j.SpeedBPS
 		}
 	}
-	sum := fmt.Sprintf("%d in queue", len(jobs))
+	sum := fmt.Sprintf("%d", len(jobs))
 	if active > 0 {
-		sum = fmt.Sprintf("%d active · %d total", active, len(jobs))
+		sum = fmt.Sprintf("%d / %d", active, len(jobs))
 	}
-	drawTextRect(hdc, a.fontMono, sum, rect{x, y, x + a.px(220), y + a.px(34)}, colMuted, dtVCenter|dtSingleLine)
+	drawIcon(hdc, "download", rect{x, y + a.px(6), x + a.px(20), y + a.px(26)}, colMuted, a.stroke())
+	drawTextRect(hdc, a.fontMono, sum, rect{x + a.px(28), y, x + a.px(120), y + a.px(32)}, colMuted, dtVCenter|dtSingleLine)
 	if spd > 0 {
-		drawTextRect(hdc, a.fontMono, formatBytes(spd)+"/s", rect{x + a.px(220), y, x + a.px(360), y + a.px(34)}, colSuccess, dtVCenter|dtSingleLine)
+		drawTextRect(hdc, a.fontMono, formatBytes(spd)+"/s", rect{x + a.px(124), y, x + a.px(250), y + a.px(32)}, colSuccess, dtVCenter|dtSingleLine)
 	}
-	a.drawBtn(hdc, rect{x + w - a.px(316), y, x + w - a.px(224), y + a.px(32)}, "Pause all", "outline", func() {
+	a.drawIconBtn(hdc, rect{x + w - a.px(116), y, x + w - a.px(82), y + a.px(32)}, "pause", "outline", "Pause all", func() {
 		_ = a.engine.Action("", "pause_all")
 		a.invalidate()
 	})
-	a.drawBtn(hdc, rect{x + w - a.px(216), y, x + w - a.px(116), y + a.px(32)}, "Resume all", "outline", func() {
+	a.drawIconBtn(hdc, rect{x + w - a.px(76), y, x + w - a.px(42), y + a.px(32)}, "play", "outline", "Resume all", func() {
 		_ = a.engine.Action("", "resume_all")
 		a.invalidate()
 	})
-	a.drawBtn(hdc, rect{x + w - a.px(108), y, x + w, y + a.px(32)}, "Clear done", "outline", func() {
+	a.drawIconBtn(hdc, rect{x + w - a.px(36), y, x + w, y + a.px(32)}, "clear", "outline", "Clear done", func() {
 		_ = a.engine.Action("", "clear")
 		a.invalidate()
 	})
-	y += a.px(44)
+	y += a.px(42)
 	fillSolidRect(hdc, rect{x, y, x + w, y + 1}, colBorder)
-	y += a.px(10)
+	y += a.px(8)
 
 	if len(jobs) == 0 {
-		drawTextRect(hdc, a.fontBody, "Download queue is empty — search a video or use Batch / Playlist.", rect{x, y, x + w, y + a.px(120)}, colSubtle, dtCenter|dtVCenter|dtSingleLine)
+		drawIcon(hdc, "download", rect{x + w/2 - a.px(18), y + a.px(48), x + w/2 + a.px(18), y + a.px(84)}, colBorderH, a.stroke())
 		return (y + a.px(120)) - startY
 	}
 
 	for _, j := range jobs {
-		rowH := a.px(92)
-		if y+rowH >= a.px(40) && y <= a.winH {
+		rowH := a.px(84)
+		if y+rowH >= a.headerH()-a.px(10) && y <= a.winH {
 			ytID := extractYouTubeID("", j.URL)
 			dib := a.getThumb(j.ThumbnailURL, ytID)
 			if dib == nil && (j.ThumbnailURL != "" || ytID != "") {
@@ -1561,10 +1822,10 @@ func (a *nativeApp) paintQueue(hdc uintptr, x, y, w int32) int32 {
 			if dib != nil {
 				drawDIB(hdc, dib, rect{tr.Left + 1, tr.Top + 1, tr.Right - 1, tr.Bottom - 1})
 			} else {
-				drawTextRect(hdc, a.fontSmall, "▶", tr, colSubtle, dtCenter|dtVCenter|dtSingleLine)
+				drawIcon(hdc, "play", rect{(tr.Left+tr.Right)/2 - a.px(8), (tr.Top+tr.Bottom)/2 - a.px(8), (tr.Left+tr.Right)/2 + a.px(8), (tr.Top+tr.Bottom)/2 + a.px(8)}, colSubtle, a.stroke())
 			}
 			tx := tr.Right + a.px(14)
-			drawTextRect(hdc, a.fontBold, j.Title, rect{tx, y + a.px(8), x + w - a.px(250), y + a.px(30)}, colText, dtVCenter|dtSingleLine|dtEndEllip)
+			drawTextRect(hdc, a.fontBold, j.Title, rect{tx, y + a.px(8), x + w - a.px(170), y + a.px(30)}, colText, dtVCenter|dtSingleLine|dtEndEllip)
 			stCol := uintptr(colText)
 			switch j.Status {
 			case StatusPaused:
@@ -1574,57 +1835,61 @@ func (a *nativeApp) paintQueue(hdc uintptr, x, y, w int32) int32 {
 			case StatusFailed:
 				stCol = colDanger
 			}
-			meta := fmt.Sprintf("%s  ·  %s  ·  %.0f%%", strings.ToUpper(j.Format.Ext), capWord(string(j.Status)), j.Progress)
-			drawTextRect(hdc, a.fontMonoS, meta, rect{tx, y + a.px(30), x + w - a.px(250), y + a.px(48)}, stCol, dtVCenter|dtSingleLine)
+			meta := fmt.Sprintf("%s · %.0f%%", strings.ToUpper(j.Format.Ext), j.Progress)
+			if j.SpeedText != "" && j.Status == StatusDownloading {
+				meta += " · " + j.SpeedText
+			}
+			if j.EtaText != "" {
+				meta += " · " + j.EtaText
+			}
+			drawTextRect(hdc, a.fontMonoS, meta, rect{tx, y + a.px(30), x + w - a.px(170), y + a.px(48)}, stCol, dtVCenter|dtSingleLine|dtEndEllip)
 
-			// Buttons on right
 			bx := x + w
 			jobID := j.ID
 			outName := j.OutputName
 			if j.Status == StatusDownloading || j.Status == StatusQueued {
-				a.drawBtn(hdc, rect{bx - a.px(74), y + a.px(14), bx, y + a.px(44)}, "Pause", "outline", func() {
+				a.drawIconBtn(hdc, rect{bx - a.px(32), y + a.px(12), bx, y + a.px(44)}, "pause", "outline", "Pause", func() {
 					_ = a.engine.Action(jobID, "pause")
 					a.invalidate()
 				})
-				bx -= a.px(82)
+				bx -= a.px(38)
 			} else if j.Status == StatusPaused {
-				a.drawBtn(hdc, rect{bx - a.px(80), y + a.px(14), bx, y + a.px(44)}, "Resume", "primary", func() {
+				a.drawIconBtn(hdc, rect{bx - a.px(32), y + a.px(12), bx, y + a.px(44)}, "play", "primary", "Resume", func() {
 					_ = a.engine.Action(jobID, "resume")
 					a.invalidate()
 				})
-				bx -= a.px(88)
+				bx -= a.px(38)
 			}
 			if j.Status == StatusDownloading || j.Status == StatusQueued || j.Status == StatusPaused || j.Status == StatusMerging {
-				a.drawBtn(hdc, rect{bx - a.px(74), y + a.px(14), bx, y + a.px(44)}, "Cancel", "outline", func() {
+				a.drawIconBtn(hdc, rect{bx - a.px(32), y + a.px(12), bx, y + a.px(44)}, "close", "outline", "Cancel", func() {
 					_ = a.engine.Action(jobID, "cancel")
 					a.invalidate()
 				})
 			} else if j.Status == StatusFailed || j.Status == StatusCancelled {
-				a.drawBtn(hdc, rect{bx - a.px(74), y + a.px(14), bx, y + a.px(44)}, "Dismiss", "outline", func() {
+				a.drawIconBtn(hdc, rect{bx - a.px(32), y + a.px(12), bx, y + a.px(44)}, "close", "outline", "Dismiss", func() {
 					_ = a.engine.Action(jobID, "dismiss")
 					a.invalidate()
 				})
-				bx -= a.px(82)
-				a.drawBtn(hdc, rect{bx - a.px(68), y + a.px(14), bx, y + a.px(44)}, "Retry", "primary", func() {
+				bx -= a.px(38)
+				a.drawIconBtn(hdc, rect{bx - a.px(32), y + a.px(12), bx, y + a.px(44)}, "retry", "primary", "Retry", func() {
 					_ = a.engine.Action(jobID, "retry")
 					a.invalidate()
 				})
 			} else if j.Status == StatusCompleted && outName != "" {
-				a.drawBtn(hdc, rect{bx - a.px(76), y + a.px(14), bx, y + a.px(44)}, "Dismiss", "outline", func() {
+				a.drawIconBtn(hdc, rect{bx - a.px(32), y + a.px(12), bx, y + a.px(44)}, "close", "outline", "Dismiss", func() {
 					_ = a.engine.Action(jobID, "dismiss")
 					a.invalidate()
 				})
-				bx -= a.px(84)
-				a.drawBtn(hdc, rect{bx - a.px(70), y + a.px(14), bx, y + a.px(44)}, "Folder", "outline", func() {
+				bx -= a.px(38)
+				a.drawIconBtn(hdc, rect{bx - a.px(32), y + a.px(12), bx, y + a.px(44)}, "folder", "outline", "Reveal", func() {
 					_ = revealInExplorer(filepath.Join(a.engine.GetDownloadDir(), outName), true)
 				})
-				bx -= a.px(78)
-				a.drawBtn(hdc, rect{bx - a.px(64), y + a.px(14), bx, y + a.px(44)}, "Play", "primary", func() {
+				bx -= a.px(38)
+				a.drawIconBtn(hdc, rect{bx - a.px(32), y + a.px(12), bx, y + a.px(44)}, "play", "primary", "Play", func() {
 					_ = openWithDefaultPlayer(filepath.Join(a.engine.GetDownloadDir(), outName))
 				})
 			}
 
-			// Progress bar
 			pct := j.Progress
 			if pct < 0 {
 				pct = 0
@@ -1632,22 +1897,11 @@ func (a *nativeApp) paintQueue(hdc uintptr, x, y, w int32) int32 {
 			if pct > 100 {
 				pct = 100
 			}
-			pbr := rect{x, y + a.px(64), x + w, y + a.px(69)}
+			pbr := rect{x, y + a.px(66), x + w, y + a.px(70)}
 			fillSolidRect(hdc, pbr, colBorder)
-			fillW := int32(float64(w) * pct / 100.0)
-			if fillW > 0 {
-				fillSolidRect(hdc, rect{pbr.Left, pbr.Top, pbr.Left + fillW, pbr.Bottom}, stCol)
+			if fw := int32(float64(w) * pct / 100.0); fw > 0 {
+				fillSolidRect(hdc, rect{pbr.Left, pbr.Top, pbr.Left + fw, pbr.Bottom}, stCol)
 			}
-			foot := j.SpeedText
-			if j.EtaText != "" {
-				foot += "  ·  " + j.EtaText + " left"
-			}
-			if j.Status == StatusFailed && j.Error != "" {
-				foot = j.Error
-			} else if j.Status == StatusCompleted {
-				foot = j.OutputName
-			}
-			drawTextRect(hdc, a.fontMonoS, foot, rect{x, y + a.px(72), x + w, y + a.px(88)}, colMuted, dtVCenter|dtSingleLine|dtEndEllip)
 			fillSolidRect(hdc, rect{x, y + rowH - 1, x + w, y + rowH}, colBorder)
 		}
 		y += rowH
@@ -1657,12 +1911,9 @@ func (a *nativeApp) paintQueue(hdc uintptr, x, y, w int32) int32 {
 
 func (a *nativeApp) paintBatch(hdc uintptr, x, y, w int32) int32 {
 	startY := y
-	pr := rect{x, y, x + w, y + a.px(236)}
+	pr := rect{x, y, x + w, y + a.px(214)}
 	drawRoundBox(hdc, pr, a.px(10), colSurface, colBorder)
-	drawTextRect(hdc, a.fontBold, "Paste a playlist URL or multiple links (one per line)", rect{pr.Left + a.px(16), pr.Top + a.px(12), pr.Right - a.px(120), pr.Top + a.px(34)}, colText, dtLeft|dtSingleLine)
-	drawTextRect(hdc, a.fontMonoS, "Up to 100 items", rect{pr.Right - a.px(116), pr.Top + a.px(14), pr.Right - a.px(16), pr.Top + a.px(34)}, colSubtle, dtRight|dtSingleLine)
-
-	er := rect{pr.Left + a.px(14), pr.Top + a.px(38), pr.Right - a.px(14), pr.Top + a.px(180)}
+	er := rect{pr.Left + a.px(14), pr.Top + a.px(12), pr.Right - a.px(14), pr.Top + a.px(164)}
 	drawRoundBox(hdc, er, a.px(8), colSurface, colBorder)
 
 	a.mu.Lock()
@@ -1670,18 +1921,17 @@ func (a *nativeApp) paintBatch(hdc uintptr, x, y, w int32) int32 {
 	rows := append([]batchRow(nil), a.batchRows...)
 	a.mu.Unlock()
 
-	btnY := pr.Top + a.px(192)
-	loadLbl := "Load links"
+	by := pr.Top + a.px(174)
+	loadIcon := "download"
 	if busy {
-		loadLbl = "Loading…"
+		loadIcon = "refresh"
 	}
-	a.drawBtn(hdc, rect{pr.Left + a.px(16), btnY, pr.Left + a.px(126), btnY + a.px(32)}, loadLbl, "primary", func() {
+	a.drawIconBtn(hdc, rect{pr.Left + a.px(14), by, pr.Left + a.px(54), by + a.px(32)}, loadIcon, "primary", "Load links", func() {
 		if !busy {
 			a.expandBatch()
 		}
 	})
-	bf := appFormats[a.batchFmtIdx]
-	a.drawBtn(hdc, rect{pr.Left + a.px(136), btnY, pr.Left + a.px(252), btnY + a.px(32)}, bf.Label, "outline", func() {
+	a.drawBtn(hdc, rect{pr.Left + a.px(62), by, pr.Left + a.px(140), by + a.px(32)}, shortFmtLabel(appFormats[a.batchFmtIdx].ID), "outline", func() {
 		a.batchFmtIdx = (a.batchFmtIdx + 1) % len(appFormats)
 		a.invalidate()
 	})
@@ -1692,7 +1942,7 @@ func (a *nativeApp) paintBatch(hdc uintptr, x, y, w int32) int32 {
 				sel++
 			}
 		}
-		a.drawBtn(hdc, rect{pr.Left + a.px(262), btnY, pr.Left + a.px(356), btnY + a.px(32)}, "Toggle all", "outline", func() {
+		a.drawIconBtn(hdc, rect{pr.Left + a.px(148), by, pr.Left + a.px(184), by + a.px(32)}, "check", "outline", "Toggle all", func() {
 			a.mu.Lock()
 			all := true
 			for _, r := range a.batchRows {
@@ -1707,7 +1957,7 @@ func (a *nativeApp) paintBatch(hdc uintptr, x, y, w int32) int32 {
 			a.mu.Unlock()
 			a.invalidate()
 		})
-		a.drawBtn(hdc, rect{pr.Right - a.px(196), btnY, pr.Right - a.px(16), btnY + a.px(32)}, fmt.Sprintf("Download %d selected", sel), "accent", func() {
+		a.drawBtn(hdc, rect{pr.Right - a.px(108), by, pr.Right - a.px(14), by + a.px(32)}, fmt.Sprintf("↓  %d", sel), "accent", func() {
 			st := a.settings.Get()
 			f := appFormats[a.batchFmtIdx]
 			a.mu.Lock()
@@ -1722,22 +1972,22 @@ func (a *nativeApp) paintBatch(hdc uintptr, x, y, w int32) int32 {
 					added++
 				}
 			}
-			a.toast(fmt.Sprintf("Queued %d downloads", added))
+			a.toast(fmt.Sprintf("Queued %d", added))
 			a.setView(viewQueue)
 		})
 	}
 
-	y = pr.Bottom + a.px(16)
+	y = pr.Bottom + a.px(12)
 	for i, br := range rows {
-		rr := rect{x, y, x + w, y + a.px(38)}
-		box := rect{rr.Left + a.px(6), rr.Top + a.px(11), rr.Left + a.px(22), rr.Top + a.px(27)}
+		rr := rect{x, y, x + w, y + a.px(36)}
+		box := rect{rr.Left + a.px(6), rr.Top + a.px(10), rr.Left + a.px(22), rr.Top + a.px(26)}
 		fillC := uintptr(colSurface)
 		if br.checked {
 			fillC = colAccent
 		}
-		drawRoundBox(hdc, box, a.px(3), fillC, colBorderH)
+		drawRoundBox(hdc, box, a.px(4), fillC, colBorderH)
 		idx := i
-		a.addHit(rr, func() {
+		a.addHit(rr, "", func() {
 			a.mu.Lock()
 			if idx < len(a.batchRows) {
 				a.batchRows[idx].checked = !a.batchRows[idx].checked
@@ -1749,42 +1999,41 @@ func (a *nativeApp) paintBatch(hdc uintptr, x, y, w int32) int32 {
 		if lbl == "" {
 			lbl = br.entry.URL
 		}
-		drawTextRect(hdc, a.fontBody, lbl, rect{box.Right + a.px(12), rr.Top, rr.Right - a.px(70), rr.Bottom}, colText, dtVCenter|dtSingleLine|dtEndEllip)
-		drawTextRect(hdc, a.fontMonoS, formatDur(br.entry.DurationSec), rect{rr.Right - a.px(66), rr.Top, rr.Right, rr.Bottom}, colSubtle, dtRight|dtVCenter|dtSingleLine)
+		drawTextRect(hdc, a.fontBody, lbl, rect{box.Right + a.px(12), rr.Top, rr.Right - a.px(64), rr.Bottom}, colText, dtVCenter|dtSingleLine|dtEndEllip)
+		drawTextRect(hdc, a.fontMonoS, formatDur(br.entry.DurationSec), rect{rr.Right - a.px(60), rr.Top, rr.Right, rr.Bottom}, colSubtle, dtRight|dtVCenter|dtSingleLine)
 		fillSolidRect(hdc, rect{rr.Left, rr.Bottom - 1, rr.Right, rr.Bottom}, colBorder)
-		y += a.px(38)
+		y += a.px(36)
 	}
 	return y - startY
 }
 
 func (a *nativeApp) paintLibrary(hdc uintptr, x, y, w int32) int32 {
 	startY := y
-	chips := []struct{ id, lbl string }{
-		{"all", "All"},
-		{"video", "Video"},
-		{"audio", "Audio"},
+	chips := []struct{ id, icon, tip string }{
+		{"all", "batch", "All"},
+		{"video", "play", "Video"},
+		{"audio", "music", "Audio"},
 	}
 	cx := x
 	for _, c := range chips {
-		st := "chip"
+		st := "outline"
 		if a.libFilter == c.id {
-			st = "chip-active"
+			st = "primary"
 		}
-		cw := a.px(68)
 		id := c.id
-		a.drawBtn(hdc, rect{cx, y, cx + cw, y + a.px(32)}, c.lbl, st, func() {
+		a.drawIconBtn(hdc, rect{cx, y, cx + a.px(40), y + a.px(32)}, c.icon, st, c.tip, func() {
 			a.libFilter = id
 			a.refreshLibraryAsync()
 			a.invalidate()
 		})
-		cx += cw + a.px(8)
+		cx += a.px(46)
 	}
-	fr := rect{x + w - a.px(310), y, x + w - a.px(96), y + a.px(32)}
+	fr := rect{x + w - a.px(262), y, x + w - a.px(46), y + a.px(32)}
 	drawRoundBox(hdc, fr, a.px(8), colSurface, colBorder)
-	a.drawBtn(hdc, rect{x + w - a.px(86), y, x + w, y + a.px(32)}, "Refresh", "outline", func() {
+	a.drawIconBtn(hdc, rect{x + w - a.px(38), y, x + w, y + a.px(32)}, "refresh", "outline", "Refresh", func() {
 		a.refreshLibraryAsync()
 	})
-	y += a.px(46)
+	y += a.px(42)
 	fillSolidRect(hdc, rect{x, y, x + w, y + 1}, colBorder)
 	y += a.px(6)
 
@@ -1799,31 +2048,31 @@ func (a *nativeApp) paintLibrary(hdc uintptr, x, y, w int32) int32 {
 		}
 	}
 	if len(items) == 0 {
-		drawTextRect(hdc, a.fontBody, "No saved media yet.", rect{x, y, x + w, y + a.px(120)}, colSubtle, dtCenter|dtVCenter|dtSingleLine)
+		drawIcon(hdc, "library", rect{x + w/2 - a.px(18), y + a.px(48), x + w/2 + a.px(18), y + a.px(84)}, colBorderH, a.stroke())
 		return (y + a.px(120)) - startY
 	}
 	for _, it := range items {
-		rh := a.px(56)
-		if y+rh >= a.px(40) && y <= a.winH {
-			tag := "♪"
+		rh := a.px(52)
+		if y+rh >= a.headerH()-a.px(10) && y <= a.winH {
+			ic := "music"
 			if it.IsVideo {
-				tag = "▶"
+				ic = "play"
 			}
-			tile := rect{x, y + a.px(8), x + a.px(40), y + a.px(48)}
+			tile := rect{x, y + a.px(7), x + a.px(38), y + a.px(45)}
 			drawRoundBox(hdc, tile, a.px(8), colSurface, colBorder)
-			drawTextRect(hdc, a.fontBold, tag, tile, colMuted, dtCenter|dtVCenter|dtSingleLine)
+			drawIcon(hdc, ic, rect{tile.Left + a.px(10), tile.Top + a.px(10), tile.Right - a.px(10), tile.Bottom - a.px(10)}, colMuted, a.stroke())
 			full := filepath.Join(a.engine.GetDownloadDir(), it.Name)
-			a.addHit(tile, func() { _ = openWithDefaultPlayer(full) })
-			drawTextRect(hdc, a.fontBold, it.Name, rect{x + a.px(54), y + a.px(8), x + w - a.px(250), y + a.px(30)}, colText, dtVCenter|dtSingleLine|dtEndEllip)
-			drawTextRect(hdc, a.fontMonoS, fmt.Sprintf("%s  ·  %s", it.Ext, formatBytes(it.SizeBytes)), rect{x + a.px(54), y + a.px(30), x + w - a.px(250), y + a.px(48)}, colSubtle, dtVCenter|dtSingleLine)
+			a.addHit(tile, "Play", func() { _ = openWithDefaultPlayer(full) })
+			drawTextRect(hdc, a.fontBold, it.Name, rect{x + a.px(50), y + a.px(7), x + w - a.px(130), y + a.px(27)}, colText, dtVCenter|dtSingleLine|dtEndEllip)
+			drawTextRect(hdc, a.fontMonoS, fmt.Sprintf("%s · %s", it.Ext, formatBytes(it.SizeBytes)), rect{x + a.px(50), y + a.px(27), x + w - a.px(130), y + a.px(45)}, colSubtle, dtVCenter|dtSingleLine)
 			name := it.Name
-			a.drawBtn(hdc, rect{x + w - a.px(238), y + a.px(13), x + w - a.px(174), y + a.px(43)}, "Play", "primary", func() {
+			a.drawIconBtn(hdc, rect{x + w - a.px(114), y + a.px(10), x + w - a.px(82), y + a.px(42)}, "play", "primary", "Play", func() {
 				_ = openWithDefaultPlayer(full)
 			})
-			a.drawBtn(hdc, rect{x + w - a.px(166), y + a.px(13), x + w - a.px(94), y + a.px(43)}, "Folder", "outline", func() {
+			a.drawIconBtn(hdc, rect{x + w - a.px(76), y + a.px(10), x + w - a.px(44), y + a.px(42)}, "folder", "outline", "Reveal", func() {
 				_ = revealInExplorer(full, true)
 			})
-			a.drawBtn(hdc, rect{x + w - a.px(86), y + a.px(13), x + w, y + a.px(43)}, "Delete", "danger", func() {
+			a.drawIconBtn(hdc, rect{x + w - a.px(38), y + a.px(10), x + w - a.px(6), y + a.px(42)}, "trash", "danger", "Delete", func() {
 				if err := os.Remove(full); err != nil {
 					a.toast(err.Error())
 				} else {
@@ -1841,16 +2090,14 @@ func (a *nativeApp) paintLibrary(hdc uintptr, x, y, w int32) int32 {
 func (a *nativeApp) paintSettings(hdc uintptr, x, y, w int32) int32 {
 	startY := y
 	st := a.settings.Get()
-	leftW := int32(float64(w-a.px(16)) * 0.56)
-	rightX := x + leftW + a.px(16)
-	rightW := w - leftW - a.px(16)
+	leftW := int32(float64(w-a.px(14)) * 0.55)
+	rightX := x + leftW + a.px(14)
+	rightW := w - leftW - a.px(14)
 
-	// Left panel: Downloads & quality
-	lp := rect{x, y, x + leftW, y + a.px(404)}
+	lp := rect{x, y, x + leftW, y + a.px(372)}
 	drawRoundBox(hdc, lp, a.px(10), colSurface, colBorder)
-	drawTextRect(hdc, a.fontBold, "Downloads & quality", rect{lp.Left + a.px(18), lp.Top + a.px(14), lp.Right - a.px(18), lp.Top + a.px(36)}, colText, dtLeft|dtSingleLine)
-	ry := lp.Top + a.px(46)
-	drawTextRect(hdc, a.fontBody, "Default quality", rect{lp.Left + a.px(18), ry, lp.Right - a.px(18), ry + a.px(22)}, colText, dtLeft|dtSingleLine)
+	ry := lp.Top + a.px(18)
+	drawTextRect(hdc, a.fontBold, "Quality", rect{lp.Left + a.px(18), ry, lp.Right - a.px(18), ry + a.px(20)}, colText, dtLeft|dtSingleLine)
 	ry += a.px(28)
 	qx := lp.Left + a.px(18)
 	for i, f := range appFormats {
@@ -1858,21 +2105,8 @@ func (a *nativeApp) paintSettings(hdc uintptr, x, y, w int32) int32 {
 		if st.DefaultQuality == f.ID {
 			sty = "chip-active"
 		}
-		cw := a.px(int32(len(f.ID)*7 + 34))
-		if f.ID == "best" {
-			cw = a.px(74)
-		}
-		lbl := strings.ToUpper(f.ID)
-		switch f.ID {
-		case "best":
-			lbl = "4K/Best"
-		case "audio_mp3":
-			lbl = "MP3"
-			cw = a.px(56)
-		case "audio_m4a":
-			lbl = "M4A"
-			cw = a.px(56)
-		}
+		lbl := shortFmtLabel(f.ID)
+		cw := a.px(60)
 		if qx+cw > lp.Right-a.px(16) {
 			break
 		}
@@ -1882,30 +2116,27 @@ func (a *nativeApp) paintSettings(hdc uintptr, x, y, w int32) int32 {
 			_, _ = a.settings.ApplyPatch(SettingsPatch{DefaultQuality: fid})
 			a.quickFmtIdx = idx
 			a.batchFmtIdx = idx
-			a.toast("Default quality updated")
 			a.invalidate()
 		})
 		qx += cw + a.px(8)
 	}
-	ry += a.px(46)
+	ry += a.px(44)
 	fillSolidRect(hdc, rect{lp.Left + a.px(18), ry, lp.Right - a.px(18), ry + 1}, colBorder)
 	ry += a.px(14)
 
-	// Folder row
-	drawTextRect(hdc, a.fontBody, "Downloads folder", rect{lp.Left + a.px(18), ry, lp.Right - a.px(170), ry + a.px(20)}, colText, dtLeft|dtSingleLine)
-	drawTextRect(hdc, a.fontMonoS, st.DownloadDir, rect{lp.Left + a.px(18), ry + a.px(22), lp.Right - a.px(170), ry + a.px(42)}, colSubtle, dtLeft|dtSingleLine|dtEndEllip)
-	a.drawBtn(hdc, rect{lp.Right - a.px(162), ry + a.px(8), lp.Right - a.px(84), ry + a.px(38)}, "Browse…", "outline", func() {
+	drawTextRect(hdc, a.fontBold, "Folder", rect{lp.Left + a.px(18), ry, lp.Right - a.px(96), ry + a.px(20)}, colText, dtLeft|dtSingleLine)
+	drawTextRect(hdc, a.fontMonoS, st.DownloadDir, rect{lp.Left + a.px(18), ry + a.px(20), lp.Right - a.px(96), ry + a.px(38)}, colSubtle, dtLeft|dtSingleLine|dtEndEllip)
+	a.drawIconBtn(hdc, rect{lp.Right - a.px(90), ry + a.px(4), lp.Right - a.px(56), ry + a.px(36)}, "search", "outline", "Browse", func() {
 		a.browseFolderAsync()
 	})
-	a.drawBtn(hdc, rect{lp.Right - a.px(76), ry + a.px(8), lp.Right - a.px(18), ry + a.px(38)}, "Open", "outline", func() {
+	a.drawIconBtn(hdc, rect{lp.Right - a.px(50), ry + a.px(4), lp.Right - a.px(16), ry + a.px(36)}, "folder", "outline", "Open", func() {
 		_ = revealInExplorer(a.engine.GetDownloadDir(), false)
 	})
-	ry += a.px(56)
+	ry += a.px(52)
 	fillSolidRect(hdc, rect{lp.Left + a.px(18), ry, lp.Right - a.px(18), ry + 1}, colBorder)
 	ry += a.px(14)
 
-	// Concurrency row (1-4)
-	drawTextRect(hdc, a.fontBody, "Simultaneous downloads", rect{lp.Left + a.px(18), ry, lp.Right - a.px(180), ry + a.px(28)}, colText, dtVCenter|dtSingleLine)
+	drawTextRect(hdc, a.fontBold, "Parallel", rect{lp.Left + a.px(18), ry, lp.Right - a.px(180), ry + a.px(30)}, colText, dtVCenter|dtSingleLine)
 	for n := 1; n <= 4; n++ {
 		sty := "chip"
 		if st.MaxConcurrent == n {
@@ -1917,88 +2148,76 @@ func (a *nativeApp) paintSettings(hdc uintptr, x, y, w int32) int32 {
 			next := nv
 			_, _ = a.settings.ApplyPatch(SettingsPatch{MaxConcurrent: &next})
 			a.engine.SetMaxWorkers(next)
-			a.toast(fmt.Sprintf("Concurrency set to %d", next))
 			a.invalidate()
 		})
 	}
 	ry += a.px(46)
 	fillSolidRect(hdc, rect{lp.Left + a.px(18), ry, lp.Right - a.px(18), ry + 1}, colBorder)
-	ry += a.px(14)
+	ry += a.px(12)
 
-	// Embed thumbnail toggle
-	ry = a.paintToggleRow(hdc, lp.Left+a.px(18), lp.Right-a.px(18), ry, "Embed cover thumbnail", "Requires FFmpeg", st.EmbedThumb, func() {
+	ry = a.paintToggleRow(hdc, lp.Left+a.px(18), lp.Right-a.px(18), ry, "Thumbnails", "FFmpeg", st.EmbedThumb, func() {
 		next := !st.EmbedThumb
 		_, _ = a.settings.ApplyPatch(SettingsPatch{EmbedThumb: &next})
 		a.invalidate()
 	})
-	ry = a.paintToggleRow(hdc, lp.Left+a.px(18), lp.Right-a.px(18), ry, "Embed English subtitles", "Requires FFmpeg", st.EmbedSubs, func() {
+	a.paintToggleRow(hdc, lp.Left+a.px(18), lp.Right-a.px(18), ry, "Subtitles", "FFmpeg", st.EmbedSubs, func() {
 		next := !st.EmbedSubs
 		_, _ = a.settings.ApplyPatch(SettingsPatch{EmbedSubs: &next})
 		a.invalidate()
 	})
 
-	// Right column: System & engines + PK Intelligence About
-	rp := rect{rightX, y, rightX + rightW, y + a.px(344)}
+	// Right panel: System, engines, installed path + PK Intelligence
+	rp := rect{rightX, y, rightX + rightW, y + a.px(328)}
 	drawRoundBox(hdc, rp, a.px(10), colSurface, colBorder)
-	drawTextRect(hdc, a.fontBold, "System, server & engines", rect{rp.Left + a.px(18), rp.Top + a.px(14), rp.Right - a.px(18), rp.Top + a.px(36)}, colText, dtLeft|dtSingleLine)
-	sy := rp.Top + a.px(46)
-
-	sy = a.paintToggleRow(hdc, rp.Left+a.px(18), rp.Right-a.px(18), sy, "Start with Windows", "Runs quietly in system tray", st.AutoStartup, func() {
+	sy := rp.Top + a.px(18)
+	sy = a.paintToggleRow(hdc, rp.Left+a.px(18), rp.Right-a.px(18), sy, "Start with Windows", "Tray background", st.AutoStartup, func() {
 		next := !st.AutoStartup
 		if _, err := a.settings.ApplyPatch(SettingsPatch{AutoStartup: &next}); err != nil {
 			a.toast(err.Error())
-		} else if next {
-			a.toast("Added to Windows startup")
-		} else {
-			a.toast("Removed from Windows startup")
 		}
 		a.invalidate()
 	})
 
 	ver, status, ready, ffReady, ffStatus, ffPct, ffBusy := a.engine.EngineState()
-	drawTextRect(hdc, a.fontBody, "yt-dlp engine", rect{rp.Left + a.px(18), sy, rp.Right - a.px(110), sy + a.px(20)}, colText, dtLeft|dtSingleLine)
+	drawTextRect(hdc, a.fontBold, "yt-dlp", rect{rp.Left + a.px(18), sy, rp.Right - a.px(64), sy + a.px(20)}, colText, dtLeft|dtSingleLine)
 	ytSub := status
 	if ready {
-		ytSub = "Ready · " + ver
+		ytSub = ver
 	}
-	drawTextRect(hdc, a.fontMonoS, ytSub, rect{rp.Left + a.px(18), sy + a.px(20), rp.Right - a.px(110), sy + a.px(38)}, colSubtle, dtLeft|dtSingleLine)
-	a.drawBtn(hdc, rect{rp.Right - a.px(98), sy + a.px(4), rp.Right - a.px(18), sy + a.px(34)}, "Update", "primary", func() {
+	drawTextRect(hdc, a.fontMonoS, ytSub, rect{rp.Left + a.px(18), sy + a.px(20), rp.Right - a.px(64), sy + a.px(36)}, colSubtle, dtLeft|dtSingleLine)
+	a.drawIconBtn(hdc, rect{rp.Right - a.px(52), sy + a.px(2), rp.Right - a.px(18), sy + a.px(34)}, "refresh", "primary", "Update yt-dlp", func() {
 		a.updateYtdlpAsync()
 	})
-	sy += a.px(50)
-	fillSolidRect(hdc, rect{rp.Left + a.px(18), sy, rp.Right - a.px(18), sy + 1}, colBorder)
-	sy += a.px(12)
-
-	drawTextRect(hdc, a.fontBody, "FFmpeg (1080p / 4K / MP3)", rect{rp.Left + a.px(18), sy, rp.Right - a.px(110), sy + a.px(20)}, colText, dtLeft|dtSingleLine)
-	ffLbl := "Install"
-	ffTxt := ffStatus
-	if ffReady {
-		ffLbl = "Reinstall"
-		ffTxt = "Installed & ready"
-	} else if ffBusy {
-		ffLbl = fmt.Sprintf("%d%%", ffPct)
-		ffTxt = fmt.Sprintf("Downloading %d%%…", ffPct)
-	}
-	drawTextRect(hdc, a.fontMonoS, ffTxt, rect{rp.Left + a.px(18), sy + a.px(20), rp.Right - a.px(110), sy + a.px(38)}, colSubtle, dtLeft|dtSingleLine)
-	a.drawBtn(hdc, rect{rp.Right - a.px(98), sy + a.px(4), rp.Right - a.px(18), sy + a.px(34)}, ffLbl, "accent", func() {
-		if !ffBusy {
-			a.installFFmpegAsync()
-		}
-	})
-	sy += a.px(50)
-	fillSolidRect(hdc, rect{rp.Left + a.px(18), sy, rp.Right - a.px(18), sy + 1}, colBorder)
-	sy += a.px(12)
-
-	drawTextRect(hdc, a.fontBody, "Built-in local server", rect{rp.Left + a.px(18), sy, rp.Right - a.px(18), sy + a.px(20)}, colText, dtLeft|dtSingleLine)
-	drawTextRect(hdc, a.fontMonoS, "Running at "+a.serverAddr+" (stays live in tray)", rect{rp.Left + a.px(18), sy + a.px(20), rp.Right - a.px(18), sy + a.px(38)}, colSuccess, dtLeft|dtSingleLine|dtEndEllip)
 	sy += a.px(48)
 	fillSolidRect(hdc, rect{rp.Left + a.px(18), sy, rp.Right - a.px(18), sy + 1}, colBorder)
 	sy += a.px(12)
 
-	instDir := installDirPath()
-	drawTextRect(hdc, a.fontBody, "Installed on this PC", rect{rp.Left + a.px(18), sy, rp.Right - a.px(110), sy + a.px(20)}, colText, dtLeft|dtSingleLine)
-	drawTextRect(hdc, a.fontMonoS, instDir, rect{rp.Left + a.px(18), sy + a.px(20), rp.Right - a.px(110), sy + a.px(38)}, colSubtle, dtLeft|dtSingleLine|dtEndEllip)
-	a.drawBtn(hdc, rect{rp.Right - a.px(98), sy + a.px(4), rp.Right - a.px(18), sy + a.px(34)}, "Uninstall", "danger", func() {
+	drawTextRect(hdc, a.fontBold, "FFmpeg", rect{rp.Left + a.px(18), sy, rp.Right - a.px(64), sy + a.px(20)}, colText, dtLeft|dtSingleLine)
+	ffTxt := ffStatus
+	if ffReady {
+		ffTxt = "Ready"
+	} else if ffBusy {
+		ffTxt = fmt.Sprintf("%d%%", ffPct)
+	}
+	drawTextRect(hdc, a.fontMonoS, ffTxt, rect{rp.Left + a.px(18), sy + a.px(20), rp.Right - a.px(64), sy + a.px(36)}, colSubtle, dtLeft|dtSingleLine)
+	a.drawIconBtn(hdc, rect{rp.Right - a.px(52), sy + a.px(2), rp.Right - a.px(18), sy + a.px(34)}, "download", "accent", "Install FFmpeg", func() {
+		if !ffBusy {
+			a.installFFmpegAsync()
+		}
+	})
+	sy += a.px(48)
+	fillSolidRect(hdc, rect{rp.Left + a.px(18), sy, rp.Right - a.px(18), sy + 1}, colBorder)
+	sy += a.px(12)
+
+	drawTextRect(hdc, a.fontBold, "Server", rect{rp.Left + a.px(18), sy, rp.Right - a.px(18), sy + a.px(20)}, colText, dtLeft|dtSingleLine)
+	drawTextRect(hdc, a.fontMonoS, a.serverAddr, rect{rp.Left + a.px(18), sy + a.px(20), rp.Right - a.px(18), sy + a.px(36)}, colSuccess, dtLeft|dtSingleLine)
+	sy += a.px(48)
+	fillSolidRect(hdc, rect{rp.Left + a.px(18), sy, rp.Right - a.px(18), sy + 1}, colBorder)
+	sy += a.px(12)
+
+	drawTextRect(hdc, a.fontBold, "Installed", rect{rp.Left + a.px(18), sy, rp.Right - a.px(64), sy + a.px(20)}, colText, dtLeft|dtSingleLine)
+	drawTextRect(hdc, a.fontMonoS, installDirPath(), rect{rp.Left + a.px(18), sy + a.px(20), rp.Right - a.px(64), sy + a.px(36)}, colSubtle, dtLeft|dtSingleLine|dtEndEllip)
+	a.drawIconBtn(hdc, rect{rp.Right - a.px(52), sy + a.px(2), rp.Right - a.px(18), sy + a.px(34)}, "trash", "danger", "Uninstall", func() {
 		go func() {
 			if runUninstall(8899, false) {
 				_, _, _ = procPostMessageW.Call(a.hwnd, wmAppQuit, 0, 0)
@@ -2006,24 +2225,22 @@ func (a *nativeApp) paintSettings(hdc uintptr, x, y, w int32) int32 {
 		}()
 	})
 
-	// PK Intelligence About card
-	ap := rect{rightX, rp.Bottom + a.px(14), rightX + rightW, rp.Bottom + a.px(96)}
+	ap := rect{rightX, rp.Bottom + a.px(14), rightX + rightW, rp.Bottom + a.px(94)}
 	drawRoundBox(hdc, ap, a.px(10), colSurface, colBorder)
 	if a.pkLogo != nil {
 		lsz := a.px(48)
-		drawDIB(hdc, a.pkLogo, rect{ap.Left + a.px(16), ap.Top + a.px(17), ap.Left + a.px(16) + lsz, ap.Top + a.px(17) + lsz})
+		drawDIB(hdc, a.pkLogo, rect{ap.Left + a.px(16), ap.Top + a.px(16), ap.Left + a.px(16) + lsz, ap.Top + a.px(16) + lsz})
 	}
-	drawTextRect(hdc, a.fontSmall, "Made by", rect{ap.Left + a.px(78), ap.Top + a.px(16), ap.Right - a.px(16), ap.Top + a.px(30)}, colSubtle, dtLeft|dtSingleLine)
-	drawTextRect(hdc, a.fontTitle, "PK Intelligence", rect{ap.Left + a.px(78), ap.Top + a.px(30), ap.Right - a.px(16), ap.Top + a.px(52)}, colText, dtLeft|dtSingleLine)
-	drawTextRect(hdc, a.fontMonoS, "KON Media Native Win32 v"+a.version, rect{ap.Left + a.px(78), ap.Top + a.px(52), ap.Right - a.px(16), ap.Top + a.px(70)}, colMuted, dtLeft|dtSingleLine)
+	drawTextRect(hdc, a.fontTitle, "PK Intelligence", rect{ap.Left + a.px(78), ap.Top + a.px(18), ap.Right - a.px(16), ap.Top + a.px(42)}, colText, dtLeft|dtSingleLine)
+	drawTextRect(hdc, a.fontMonoS, "KON Media · v"+a.version, rect{ap.Left + a.px(78), ap.Top + a.px(42), ap.Right - a.px(16), ap.Top + a.px(62)}, colMuted, dtLeft|dtSingleLine)
 
 	return (maxI32(lp.Bottom, ap.Bottom) + a.px(24)) - startY
 }
 
 func (a *nativeApp) paintToggleRow(hdc uintptr, left, right, y int32, label, desc string, on bool, onClick func()) int32 {
-	drawTextRect(hdc, a.fontBody, label, rect{left, y, right - a.px(60), y + a.px(20)}, colText, dtLeft|dtSingleLine)
-	drawTextRect(hdc, a.fontSmall, desc, rect{left, y + a.px(20), right - a.px(60), y + a.px(38)}, colSubtle, dtLeft|dtSingleLine)
-	tr := rect{right - a.px(44), y + a.px(7), right, y + a.px(29)}
+	drawTextRect(hdc, a.fontBold, label, rect{left, y, right - a.px(56), y + a.px(20)}, colText, dtLeft|dtSingleLine)
+	drawTextRect(hdc, a.fontSmall, desc, rect{left, y + a.px(20), right - a.px(56), y + a.px(36)}, colSubtle, dtLeft|dtSingleLine)
+	tr := rect{right - a.px(42), y + a.px(6), right, y + a.px(28)}
 	bg, bdr, knob := uintptr(colAlt), uintptr(colBorder), uintptr(colMuted)
 	kx := tr.Left + a.px(11)
 	if on {
@@ -2032,20 +2249,10 @@ func (a *nativeApp) paintToggleRow(hdc uintptr, left, right, y int32, label, des
 	}
 	drawRoundBox(hdc, tr, a.px(22), bg, bdr)
 	drawCircle(hdc, kx, (tr.Top+tr.Bottom)/2, a.px(7), knob)
-	a.addHit(rect{tr.Left - a.px(6), tr.Top - a.px(6), tr.Right + a.px(6), tr.Bottom + a.px(6)}, onClick)
-	ny := y + a.px(48)
+	a.addHit(rect{tr.Left - a.px(6), tr.Top - a.px(6), tr.Right + a.px(6), tr.Bottom + a.px(6)}, "", onClick)
+	ny := y + a.px(46)
 	fillSolidRect(hdc, rect{left, ny, right, ny + 1}, colBorder)
 	return ny + a.px(12)
-}
-
-func queueSub(active, paused int, spd int64) string {
-	if active > 0 && spd > 0 {
-		return formatBytes(spd) + "/s"
-	}
-	if paused > 0 {
-		return fmt.Sprintf("%d paused", paused)
-	}
-	return "Idle"
 }
 
 func engineHead(ready bool, ver, status string) string {
@@ -2053,27 +2260,9 @@ func engineHead(ready bool, ver, status string) string {
 		if ver != "" {
 			return ver
 		}
-		return "Ready"
+		return "OK"
 	}
 	return status
-}
-
-func ffSub(ready, busy bool, pct int, status string) string {
-	if ready {
-		return "FFmpeg: Ready"
-	}
-	if busy {
-		return fmt.Sprintf("FFmpeg: %d%%", pct)
-	}
-	return "FFmpeg: " + status
-}
-
-func shortFolder(p string) string {
-	parts := strings.FieldsFunc(p, func(r rune) bool { return r == '\\' || r == '/' })
-	if len(parts) >= 2 {
-		return parts[len(parts)-2] + "\\" + parts[len(parts)-1]
-	}
-	return p
 }
 
 func formatDur(sec int64) string {
@@ -2087,11 +2276,4 @@ func formatDur(sec int64) string {
 		return fmt.Sprintf("%d:%02d:%02d", h, m, s)
 	}
 	return fmt.Sprintf("%d:%02d", m, s)
-}
-
-func capWord(s string) string {
-	if s == "" {
-		return ""
-	}
-	return strings.ToUpper(s[:1]) + s[1:]
 }
