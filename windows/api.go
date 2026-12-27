@@ -61,7 +61,10 @@ func (s *Server) routes() http.Handler {
 
 	sub, _ := fs.Sub(embeddedAssets, "assets")
 	fileServer := http.FileServer(http.FS(sub))
-	mux.Handle("/", fileServer)
+	mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+		fileServer.ServeHTTP(w, r)
+	}))
 
 	return mux
 }
