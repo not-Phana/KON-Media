@@ -71,7 +71,11 @@ func (s *SettingsStore) load() {
 	s.settings.EmbedThumb = loaded.EmbedThumb
 	s.settings.EmbedSubs = loaded.EmbedSubs
 	if loaded.RecentSearches != nil {
-		s.settings.RecentSearches = loaded.RecentSearches
+		cleaned, changed := cleanRecentSearches(loaded.RecentSearches)
+		s.settings.RecentSearches = cleaned
+		if changed {
+			_ = s.saveLocked()
+		}
 	}
 	s.settings.AutoStartup = isStartupEnabled()
 }
@@ -172,19 +176,86 @@ func (s *SettingsStore) ApplyPatch(p SettingsPatch) (AppSettings, error) {
 	return s.Get(), err
 }
 
+const (
+	maxRecentSearches    = 8
+	maxRecentSearchRunes = 100
+)
+
+func sanitizeRecentSearch(query string) string {
+	trimmed := strings.TrimSpace(query)
+	if trimmed == "" || strings.ContainsAny(trimmed, "\r\n") {
+		return ""
+	}
+	low := strings.ToLower(trimmed)
+	if strings.HasPrefix(low, "http://") || strings.HasPrefix(low, "https://") {
+		return ""
+	}
+	collapsed := strings.Join(strings.Fields(trimmed), " ")
+	if collapsed == "" || len([]rune(collapsed)) > maxRecentSearchRunes {
+		return ""
+	}
+	return collapsed
+}
+
+func cleanRecentSearches(list []string) ([]string, bool) {
+	cleaned := make([]string, 0, min(len(list), maxRecentSearches))
+	seen := make(map[string]bool, maxRecentSearches)
+	changed := false
+	for _, raw := range list {
+		q := sanitizeRecentSearch(raw)
+		if q == "" {
+			changed = true
+			continue
+		}
+		key := strings.ToLower(q)
+		if seen[key] {
+			changed = true
+			continue
+		}
+		if q != raw {
+			changed = true
+		}
+		seen[key] = true
+		cleaned = append(cleaned, q)
+		if len(cleaned) >= maxRecentSearches {
+			if len(list) > len(cleaned) {
+				changed = true
+			}
+			break
+		}
+	}
+	if len(cleaned) != len(list) {
+		changed = true
+	}
+	return cleaned, changed
+}
+
 func (s *SettingsStore) AddRecentSearch(query string) {
-	q := strings.TrimSpace(query)
-	if q == "" || strings.HasPrefix(strings.ToLower(q), "http") {
+	q := sanitizeRecentSearch(query)
+	if q == "" {
 		return
 	}
 	s.mu.Lock()
-	next := make([]string, 0, 10)
+	next := make([]string, 0, maxRecentSearches)
 	next = append(next, q)
-	for _, old := range s.settings.RecentSearches {
-		if !strings.EqualFold(old, q) {
-			next = append(next, old)
+	qLow := strings.ToLower(q)
+	for _, raw := range s.settings.RecentSearches {
+		old := sanitizeRecentSearch(raw)
+		if old == "" || strings.ToLower(old) == qLow {
+			continue
 		}
-		if len(next) >= 8 {
+		dup := false
+		for _, kept := range next {
+			if strings.EqualFold(kept, old) {
+				dup = true
+				break
+			}
+		}
+		if dup {
+			continue
+		}
+		next = append(next, old)
+		if len(next) >= maxRecentSearches {
 			break
 		}
 	}

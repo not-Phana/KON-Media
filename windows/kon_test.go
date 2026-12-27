@@ -238,4 +238,38 @@ func TestDownloadFallbackHelpers(t *testing.T) {
 	}
 }
 
+func TestRecentSearchSanitization(t *testing.T) {
+	dir := t.TempDir()
+	store := newSettingsStore(dir, dir)
 
+	store.AddRecentSearch("  bleach   opening  ")
+	store.AddRecentSearch("BLEACH opening")
+	store.AddRecentSearch("https://www.youtube.com/watch?v=abc")
+	store.AddRecentSearch("line one\nline two")
+	store.AddRecentSearch(strings.Repeat("a", maxRecentSearchRunes+25))
+	store.AddRecentSearch("lofi hip hop mix")
+
+	got := store.Get().RecentSearches
+	if len(got) != 2 || got[0] != "lofi hip hop mix" || got[1] != "BLEACH opening" {
+		t.Fatalf("unexpected sanitized recent searches: %#v", got)
+	}
+
+	// Simulate an already-corrupted settings.json from an older build.
+	dirty := `{"defaultQuality":"1080","recentSearches":["Fix the Home screen\nwith a huge prompt","bleach","Fix the Home screen\nwith a huge prompt","` + strings.Repeat("x", maxRecentSearchRunes+40) + `","Bleach","  tech   review  ","1","2","3","4","5","6","7","8"]}`
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(dirty), 0o600); err != nil {
+		t.Fatalf("write dirty settings: %v", err)
+	}
+	reloaded := newSettingsStore(dir, dir)
+	cleaned := reloaded.Get().RecentSearches
+	if len(cleaned) != 8 {
+		t.Fatalf("expected 8 cleaned recent searches, got %d: %#v", len(cleaned), cleaned)
+	}
+	if cleaned[0] != "bleach" || cleaned[1] != "tech review" {
+		t.Fatalf("unexpected cleaned order/values: %#v", cleaned)
+	}
+	for _, q := range cleaned {
+		if strings.ContainsAny(q, "\r\n") || len([]rune(q)) > maxRecentSearchRunes {
+			t.Fatalf("found unsanitized entry after reload: %q", q)
+		}
+	}
+}
