@@ -1,0 +1,28 @@
+{
+  "dataset_version": "v1.2.0",
+  "total_examples": 7977,
+  "train_count": 5593,
+  "val_count": 1184,
+  "test_count": 1200,
+  "queries_count": 2906,
+  "grade_distribution": {
+    "EXACT_MATCH": 2801,
+    "RELEVANT": 1911,
+    "PARTIALLY_RELEVANT": 1314,
+    "IRRELEVANT": 1951
+  },
+  "provenance_distribution": {
+    "verified_canonical": 2409,
+    "synthetic_variation": 2303,
+    "hard_negative": 3265
+  },
+  "sha256_checksum": "39f2ba65323b406bfdd55bd37f9603ac607c81329937548217e32e5d046ff9a1",
+  "created_at": "2026-12-27T11:23:44Z",
+  "rejection_reasons": {
+    "duplicate_pair": 496,
+    "contradictory_label": 37
+  },
+  "metadata": {
+    "model_target": "KON Search 1.2.0 Rei"
+  }
+}

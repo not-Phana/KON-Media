@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="KON Search Logo">
+  <rect width="128" height="128" rx="28" fill="#111110"/>
+  <!-- Outer search lens ring -->
+  <circle cx="57" cy="57" r="30" fill="none" stroke="#F4F1EA" stroke-width="10.5"/>
+  <!-- Angular play-prism / search chevron -->
+  <polygon points="46,42 75,57 46,72 52.5,57" fill="#F4F1EA"/>
+  <polygon points="40,47 49.5,57 40,67 44.5,57" fill="#F4F1EA"/>
+  <!-- Lens handle -->
+  <line x1="78.5" y1="78.5" x2="98" y2="98" stroke="#F4F1EA" stroke-width="10.5" stroke-linecap="butt"/>
+  <!-- Vermilion radar slash accent -->
+  <line x1="77" y1="95.5" x2="95.5" y2="77" stroke="#E04032" stroke-width="6.5" stroke-linecap="butt"/>
+  <!-- Vermilion spark dot -->
+  <circle cx="101.5" cy="79.5" r="4.8" fill="#E04032"/>
+</svg>

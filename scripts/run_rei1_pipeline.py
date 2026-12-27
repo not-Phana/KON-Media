@@ -53,7 +53,7 @@ def run_pipeline() -> Dict[str, Any]:
     # -------------------------------------------------------------------------
     log.info("\n--- STAGE 1: DATASET GENERATION ---")
     factory = DatasetFactory()
-    raw_examples = factory.generate_expanded_dataset(target_clusters=120)
+    raw_examples = factory.generate_expanded_dataset(target_clusters=500)
     log.info("Generated %d raw labeled examples across canonical clusters.", len(raw_examples))
 
     # -------------------------------------------------------------------------
@@ -72,17 +72,17 @@ def run_pipeline() -> Dict[str, Any]:
 
     timestamp_str = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     manifest = validator.build_manifest(
-        dataset_version="v1.0.0",
+        dataset_version="v1.2.0",
         train_data=train_data,
         val_data=val_data,
         test_data=test_data,
         created_at=timestamp_str,
-        extra_metadata={"model_target": "KON Search 1 Rei"},
+        extra_metadata={"model_target": "KON Search 1.2.0 Rei"},
     )
 
     # Save local versioned files
-    dataset_file = data_dir / "rei1_dataset_v1.0.0.json"
-    manifest_file = data_dir / "manifest_v1.0.0.json"
+    dataset_file = data_dir / "rei1_dataset_v1.2.0.json"
+    manifest_file = data_dir / "manifest_v1.2.0.json"
 
     with open(dataset_file, "w", encoding="utf-8") as f:
         json.dump([ex.to_dict() for ex in clean_examples], f, indent=2)
@@ -142,11 +142,13 @@ def run_pipeline() -> Dict[str, Any]:
     all_train_corpus = [ex.query.raw_query for ex in train_data] + [ex.candidate.title for ex in train_data]
     baseline.fit(all_train_corpus)
 
-    # 2. KON Search 1 Rei Initial Model
+    # 2. KON Search 1.2.0 Rei Model
     initial_model = KONSearch1ReiModel(
-        learning_rate=0.08,
-        max_iter=120,
-        max_depth=5,
+        learning_rate=0.06,
+        max_iter=220,
+        max_depth=6,
+        min_samples_leaf=12,
+        l2_regularization=0.25,
         random_state=42,
     )
     initial_model.fit(
@@ -163,14 +165,14 @@ def run_pipeline() -> Dict[str, Any]:
     evaluator = SearchEvaluator()
     comparison_initial = evaluator.compare_models(baseline, initial_model, test_data)
     log.info("Baseline Metrics: %s", comparison_initial["baseline"])
-    log.info("Initial Rei 1 Metrics: %s", comparison_initial["kon_search_1_rei"])
+    log.info("Initial Rei 1.2.0 Metrics: %s", comparison_initial["kon_search_1_rei"])
     log.info("Delta Gains: %s", comparison_initial["delta"])
 
     # -------------------------------------------------------------------------
     # STAGE 6: Bounded Improvement Loop (Max 3 iterations)
     # -------------------------------------------------------------------------
     log.info("\n--- STAGE 6: BOUNDED IMPROVEMENT LOOP ---")
-    loop = BoundedImprovementLoop(max_iterations=3, min_ndcg_gain=0.003, max_latency_ms=15.0)
+    loop = BoundedImprovementLoop(max_iterations=3, min_ndcg_gain=0.002, max_latency_ms=15.0)
     best_model, loop_summary = loop.run_loop(
         initial_model=initial_model,
         initial_train_data=train_data,
@@ -182,7 +184,7 @@ def run_pipeline() -> Dict[str, Any]:
     final_comparison = evaluator.compare_models(baseline, best_model, test_data)
     feature_importances = best_model.compute_feature_importances(test_data)
     log.info("Final Comparison: %s", final_comparison)
-    log.info("Top Feature Importances: %s", list(feature_importances.items())[:5])
+    log.info("Top Feature Importances: %s", list(feature_importances.items())[:8])
 
     # -------------------------------------------------------------------------
     # STAGE 7: Model Artifact Persistence & Checkpoint
@@ -194,7 +196,7 @@ def run_pipeline() -> Dict[str, Any]:
     best_model.metadata.status = final_comparison["acceptance_decision"].lower()
 
     model_path, meta_path, model_sha256 = persistence.save_model(
-        best_model, version_tag="1.0.0", metadata=best_model.metadata
+        best_model, version_tag="1.2.0", metadata=best_model.metadata
     )
 
     # Upload checkpoint to Drive (Mock and Real if authenticated)
@@ -214,9 +216,13 @@ def run_pipeline() -> Dict[str, Any]:
     # -------------------------------------------------------------------------
     # STAGE 8: Build Comprehensive Release Report
     # -------------------------------------------------------------------------
+    rel_dataset = str(dataset_file.relative_to(PROJECT_ROOT))
+    rel_model = str(model_path.relative_to(PROJECT_ROOT))
+    rel_meta = str(meta_path.relative_to(PROJECT_ROOT))
+
     release_report = {
-        "model_name": "KON Search 1 Rei",
-        "model_version": "1.0.0",
+        "model_name": "KON Search 1.2.0 Rei",
+        "model_version": "1.2.0",
         "pipeline_duration_seconds": total_pipeline_time,
         "dataset": {
             "version": manifest.dataset_version,
@@ -228,7 +234,7 @@ def run_pipeline() -> Dict[str, Any]:
             "test_samples": len(test_data),
             "grade_distribution": manifest.grade_distribution,
             "rejections": rejections,
-            "local_path": str(dataset_file),
+            "local_path": rel_dataset,
         },
         "gdrive_storage": gdrive_report,
         "metrics": {
@@ -240,13 +246,13 @@ def run_pipeline() -> Dict[str, Any]:
         "improvement_loop": loop_summary,
         "feature_importances": feature_importances,
         "artifacts": {
-            "model_joblib": str(model_path),
-            "metadata_json": str(meta_path),
+            "model_joblib": rel_model,
+            "metadata_json": rel_meta,
             "model_sha256": model_sha256,
         },
     }
 
-    report_path = data_dir / "release_report_rei1.json"
+    report_path = data_dir / "release_report_rei1_v1.2.0.json"
     with open(report_path, "w", encoding="utf-8") as f:
         json.dump(release_report, f, indent=2)
 

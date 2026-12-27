@@ -23,15 +23,15 @@ class KONSearch1ReiModel:
 
     def __init__(
         self,
-        learning_rate: float = 0.08,
-        max_iter: int = 150,
-        max_depth: int = 5,
-        min_samples_leaf: int = 10,
-        l2_regularization: float = 0.1,
+        learning_rate: float = 0.06,
+        max_iter: int = 220,
+        max_depth: int = 6,
+        min_samples_leaf: int = 12,
+        l2_regularization: float = 0.25,
         random_state: int = 42,
     ):
-        self.model_name = "KON Search 1.1.0 Rei"
-        self.version = "1.1.0"
+        self.model_name = "KON Search 1.2.0 Rei"
+        self.version = "1.2.0"
         self.feature_extractor = RankingFeatureExtractor()
         self.feature_names = self.feature_extractor.feature_names
 

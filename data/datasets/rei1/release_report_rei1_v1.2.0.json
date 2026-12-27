@@ -1,0 +1,95 @@
+{
+  "model_name": "KON Search 1.2.0 Rei",
+  "model_version": "1.2.0",
+  "pipeline_duration_seconds": 9.67,
+  "dataset": {
+    "version": "v1.2.0",
+    "sha256": "39f2ba65323b406bfdd55bd37f9603ac607c81329937548217e32e5d046ff9a1",
+    "raw_examples": 8510,
+    "valid_examples": 7977,
+    "train_samples": 5593,
+    "val_samples": 1184,
+    "test_samples": 1200,
+    "grade_distribution": {
+      "EXACT_MATCH": 2801,
+      "RELEVANT": 1911,
+      "PARTIALLY_RELEVANT": 1314,
+      "IRRELEVANT": 1951
+    },
+    "rejections": {
+      "duplicate_pair": 496,
+      "contradictory_label": 37
+    },
+    "local_path": "data/datasets/rei1/rei1_dataset_v1.2.0.json"
+  },
+  "gdrive_storage": {
+    "status": "unauthenticated",
+    "real_upload_succeeded": false,
+    "mock_upload_succeeded": true,
+    "client_secrets_found": false,
+    "token_found": false
+  },
+  "metrics": {
+    "baseline": {
+      "ndcg@10": 0.9426,
+      "mrr": 0.9125,
+      "p@5": 0.8819,
+      "recall@10": 0.9932,
+      "latency_ms": 1.541,
+      "evaluated_queries": 443
+    },
+    "kon_search_1_rei": {
+      "ndcg@10": 0.9889,
+      "mrr": 0.9989,
+      "p@5": 0.9465,
+      "recall@10": 1.0,
+      "latency_ms": 2.994,
+      "evaluated_queries": 443
+    },
+    "delta": {
+      "ndcg@10_gain": 0.0463,
+      "mrr_gain": 0.0864,
+      "p@5_gain": 0.0646,
+      "recall@10_gain": 0.0068,
+      "latency_delta_ms": 1.453
+    },
+    "decision": "REJECTED"
+  },
+  "improvement_loop": {
+    "iterations_executed": 0,
+    "final_metrics": {
+      "ndcg@10": 0.9889,
+      "mrr": 0.9989,
+      "p@5": 0.9465,
+      "recall@10": 1.0,
+      "latency_ms": 2.964,
+      "evaluated_queries": 443
+    },
+    "history": []
+  },
+  "feature_importances": {
+    "char_3gram_similarity": 0.2702,
+    "non_music_clip_penalty": 0.2325,
+    "media_type_audio_match": 0.2037,
+    "is_official_tag": 0.0939,
+    "version_cover_indicator": 0.0821,
+    "seq_matcher_ratio": 0.0785,
+    "title_length_ratio": 0.0707,
+    "exact_artist_match": 0.0687,
+    "version_edit_indicator": 0.0687,
+    "query_to_artist_ratio": 0.0237,
+    "version_remix_indicator": 0.0179,
+    "view_count_log_scale": 0.0168,
+    "clean_title_match": 0.0115,
+    "token_containment_ratio": 0.01,
+    "version_live_indicator": 0.009,
+    "token_overlap_jaccard": 0.0062,
+    "exact_title_match": 0.0003,
+    "media_type_video_match": 0.0
+  },
+  "artifacts": {
+    "model_joblib": "data/models/rei1/rei1_v1.2.0/kon_search_1_rei.joblib",
+    "metadata_json": "data/models/rei1/rei1_v1.2.0/metadata.json",
+    "model_sha256": "86bae5ac5f9cda063cedc5da1322131c54eed2ee0c186ccccb7f8ac24d0bcf53"
+  }
+}
