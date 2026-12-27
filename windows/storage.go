@@ -104,8 +104,15 @@ func (s *SettingsStore) Get() AppSettings {
 		out.RecentSearches = cp
 	}
 	s.mu.RUnlock()
-	out.AutoStartup = isStartupEnabled()
 	return out
+}
+
+func (s *SettingsStore) RefreshStartup() bool {
+	enabled := isStartupEnabled()
+	s.mu.Lock()
+	s.settings.AutoStartup = enabled
+	s.mu.Unlock()
+	return enabled
 }
 
 type SettingsPatch struct {

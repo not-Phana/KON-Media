@@ -37,6 +37,7 @@ const (
 	wmClose          = 0x0010
 	wmQuit           = 0x0012
 	wmEraseBkgnd     = 0x0014
+	wmSetCursor      = 0x0020
 	wmGetMinMaxInfo  = 0x0024
 	wmSetFont        = 0x0030
 	wmCommand        = 0x0111

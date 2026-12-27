@@ -53,6 +53,13 @@ type batchRow struct {
 	checked bool
 }
 
+type ctrlState struct {
+	init bool
+	show bool
+	x, y int32
+	w, h int32
+}
+
 type nativeApp struct {
 	engine      *MediaEngine
 	settings    *SettingsStore
@@ -84,6 +91,7 @@ type nativeApp struct {
 	editQuick   uintptr
 	editBatch   uintptr
 	editLibFlt  uintptr
+	ctrlCache   map[uintptr]ctrlState
 	quickFmtIdx int
 	batchFmtIdx int
 
@@ -101,6 +109,7 @@ type nativeApp struct {
 	batchRows    []batchRow
 	libFilter    string
 	libItems     []LibraryItem
+	libStats     LibraryStats
 	toastText    string
 	toastUntil   time.Time
 	clipURL      string
@@ -116,11 +125,15 @@ type nativeApp struct {
 	mouseY       int32
 	mouseInside  bool
 	mouseTracked bool
+	cursorID     uintptr
 	hoverTip     string
 	tipText      string
+	tipX         int32
+	tipY         int32
 	tipFade      float64
 	animActive   bool
 	animLast     time.Time
+	refreshTick  int
 	navPos       float64
 	navHover     [5]float64
 	botHover     [2]float64
@@ -181,12 +194,14 @@ func runNativeApp(engine *MediaEngine, settings *SettingsStore, version, serverA
 		libFilter:    "all",
 		quickFmtIdx:  formatIndex(settings.Get().DefaultQuality),
 		batchFmtIdx:  formatIndex(settings.Get().DefaultQuality),
+		ctrlCache:    map[uintptr]ctrlState{},
 		thumbs:       map[string]*dibImage{},
 		thumbsFlight: map[string]bool{},
 		thumbsFail:   map[string]time.Time{},
 		thumbClient:  &http.Client{Timeout: 8 * time.Second},
 		jobPctAnim:   map[string]float64{},
-		viewEnter:    0.0,
+		cursorID:     idcArrow,
+		viewEnter:    1.0,
 		mouseX:       -1,
 		mouseY:       -1,
 	}
@@ -418,11 +433,17 @@ func (a *nativeApp) showCtrl(hwnd uintptr, show bool, x, y, w, h int32) {
 	if hwnd == 0 {
 		return
 	}
+	if a.ctrlCache != nil {
+		if prev, ok := a.ctrlCache[hwnd]; ok && prev.init && prev.show == show && (!show || (prev.x == x && prev.y == y && prev.w == w && prev.h == h)) {
+			return
+		}
+		a.ctrlCache[hwnd] = ctrlState{init: true, show: show, x: x, y: y, w: w, h: h}
+	}
 	if !show {
 		_, _, _ = procShowWindow.Call(hwnd, swHide)
 		return
 	}
-	_, _, _ = procSetWindowPos.Call(hwnd, 0, uintptr(x), uintptr(y), uintptr(w), uintptr(h), 0x0004|0x0010|0x0040)
+	_, _, _ = procSetWindowPos.Call(hwnd, 0, uintptr(x), uintptr(y), uintptr(w), uintptr(h), 0x0004|0x0010|0x0040) // SWP_NOZORDER|SWP_NOACTIVATE|SWP_SHOWWINDOW
 }
 
 func (a *nativeApp) sidebarW() int32   { return a.px(74) }
@@ -434,7 +455,7 @@ func (a *nativeApp) viewOffsetY() int32 {
 	if a.viewEnter >= 0.999 {
 		return 0
 	}
-	return int32((1.0 - easeOutCubic(a.viewEnter)) * float64(a.px(14)))
+	return int32((1.0 - easeOutCubic(a.viewEnter)) * float64(a.px(8)))
 }
 
 func (a *nativeApp) sidebarNavRect(i int, sb int32) rect {
@@ -507,9 +528,8 @@ func (a *nativeApp) layoutControls() {
 
 	sb, pad, cx, cw := a.contentBounds(a.winW)
 	topH := a.headerH()
-	yOff := a.viewOffsetY()
 
-	// Top search bar (always visible on Home)
+	// Top search bar (always visible on Home; fixed in topbar)
 	searchW := a.searchBarWidth(a.winW)
 	if a.view == viewHome && searchW > 0 {
 		srTop := a.px(9)
@@ -521,9 +541,9 @@ func (a *nativeApp) layoutControls() {
 		a.showCtrl(a.editSearch, false, 0, 0, 0, 0)
 	}
 
-	// Quick URL input bar inside Home
+	// Quick URL input bar inside Home (never shifted by viewEnter yOff -> zero HWND tearing)
 	if a.view == viewHome {
-		qy := a.homeQuickBarTop(topH + a.homeTopPad() + yOff - a.scrollY)
+		qy := a.homeQuickBarTop(topH + a.homeTopPad() - a.scrollY)
 		qw := cw - a.px(196)
 		editH := a.px(20)
 		if qy >= topH && qy+a.px(38) <= a.winH+a.px(4) && qw > a.px(100) {
@@ -535,9 +555,9 @@ func (a *nativeApp) layoutControls() {
 		a.showCtrl(a.editQuick, false, 0, 0, 0, 0)
 	}
 
-	// Batch multiline edit (inset inside er border)
+	// Batch multiline edit (fixed inside er border -> zero HWND tearing)
 	if a.view == viewBatch {
-		by := topH + a.viewTopPad() + a.px(14) + yOff - a.scrollY
+		by := topH + a.viewTopPad() + a.px(14) - a.scrollY
 		if by >= topH && by < a.winH {
 			a.showCtrl(a.editBatch, true, cx+a.px(18), by, cw-a.px(36), a.px(148))
 		} else {
@@ -547,9 +567,9 @@ func (a *nativeApp) layoutControls() {
 		a.showCtrl(a.editBatch, false, 0, 0, 0, 0)
 	}
 
-	// Library filter edit (centered inside fr at x+w-262..x+w-46)
+	// Library filter edit (fixed inside fr at x+w-262..x+w-46 -> zero HWND tearing)
 	if a.view == viewLibrary {
-		fy := topH + a.viewTopPad() + yOff
+		fy := topH + a.viewTopPad()
 		editH := a.px(20)
 		a.showCtrl(a.editLibFlt, true, cx+cw-a.px(252), fy+(a.px(32)-editH)/2, a.px(196), editH)
 	} else {
@@ -622,18 +642,18 @@ func (a *nativeApp) stepAnim() {
 		return next
 	}
 
-	// 1. Sliding active sidebar indicator & pill
+	// 1. Sliding active sidebar indicator & pill (snappy, liquid glide)
 	targetNav := float64(navIndex(a.view))
-	a.navPos = step(a.navPos, targetNav, 16.0)
+	a.navPos = step(a.navPos, targetNav, 18.0)
 
 	// 2. Smooth hover fade on sidebar nav icons
 	sb := a.sidebarW()
 	for i := range a.navHover {
 		want := 0.0
-		if a.mouseInside && ptInRect(a.mouseX, a.mouseY, a.sidebarNavRect(i, sb)) {
+		if a.view != navOrder[i] && a.mouseInside && ptInRect(a.mouseX, a.mouseY, a.sidebarNavRect(i, sb)) {
 			want = 1.0
 		}
-		a.navHover[i] = step(a.navHover[i], want, 15.0)
+		a.navHover[i] = step(a.navHover[i], want, 16.0)
 	}
 
 	// 3. Smooth hover fade on bottom sidebar buttons (Downloads / Quit)
@@ -642,21 +662,18 @@ func (a *nativeApp) stepAnim() {
 		if a.mouseInside && ptInRect(a.mouseX, a.mouseY, a.sidebarBotRect(i, sb, a.winH)) {
 			want = 1.0
 		}
-		a.botHover[i] = step(a.botHover[i], want, 15.0)
+		a.botHover[i] = step(a.botHover[i], want, 16.0)
 	}
 
-	// 4. View entrance glide
-	prevEnter := a.viewEnter
-	a.viewEnter = step(a.viewEnter, 1.0, 11.0)
-	viewMoved := a.viewEnter != prevEnter
+	// 4. View entrance glide (GDI content only; native EDIT controls stay rock-solid)
+	a.viewEnter = step(a.viewEnter, 1.0, 15.0)
 
-	// 5. Tooltip smooth fade & subtle rise
+	// 5. Tooltip smooth fade & subtle rise (anchored in place so it never ghost-chases)
 	wantTip := 0.0
 	if a.hoverTip != "" {
-		a.tipText = a.hoverTip
 		wantTip = 1.0
 	}
-	a.tipFade = step(a.tipFade, wantTip, 16.0)
+	a.tipFade = step(a.tipFade, wantTip, 18.0)
 	if a.tipFade <= 0.003 && a.hoverTip == "" {
 		a.tipText = ""
 	}
@@ -703,9 +720,6 @@ func (a *nativeApp) stepAnim() {
 		a.pulsePhase = 0
 	}
 
-	if viewMoved {
-		a.layoutControls()
-	}
 	a.invalidate()
 
 	if !busy {
@@ -722,8 +736,11 @@ func (a *nativeApp) setView(v string) {
 	a.mu.Unlock()
 	if changed {
 		a.viewEnter = 0.0
+		a.hoverTip = ""
+		a.tipText = ""
+		a.tipFade = 0.0
 	}
-	if v == viewLibrary {
+	if v == viewLibrary || v == viewHome {
 		a.refreshLibraryAsync()
 	}
 	a.layoutControls()
@@ -868,8 +885,8 @@ func (a *nativeApp) showTrayMenu() {
 	case trayMenuFolder:
 		_ = revealInExplorer(a.engine.GetDownloadDir(), false)
 	case trayMenuStartup:
-		next := !isStartupEnabled()
-		if err := setStartupEnabled(next); err != nil {
+		next := !a.settings.RefreshStartup()
+		if _, err := a.settings.ApplyPatch(SettingsPatch{AutoStartup: &next}); err != nil {
 			a.toast(err.Error())
 		}
 		a.invalidate()
@@ -1145,11 +1162,15 @@ func (a *nativeApp) expandBatch() {
 }
 
 func (a *nativeApp) refreshLibraryAsync() {
+	a.mu.Lock()
 	flt := a.libFilter
+	a.mu.Unlock()
 	go func() {
 		items, _ := a.engine.ListLibrary(flt)
+		stats := a.engine.GetLibraryStats()
 		a.mu.Lock()
 		a.libItems = items
+		a.libStats = stats
 		a.mu.Unlock()
 		_, _, _ = procPostMessageW.Call(a.hwnd, wmAppLibOK, 0, 0)
 	}()
@@ -1325,11 +1346,19 @@ func nativeWndProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 		}
 		if wp == timerRefresh {
 			a.updateTrayTip()
+			a.refreshTick++
+			hasActive := false
 			for _, j := range a.engine.ListJobs() {
 				if j.Status == StatusDownloading || j.Status == StatusMerging {
-					a.ensureAnim()
+					hasActive = true
 					break
 				}
+			}
+			if hasActive {
+				a.ensureAnim()
+			}
+			if a.refreshTick%3 == 0 || hasActive {
+				a.refreshLibraryAsync()
 			}
 			a.invalidate()
 		}
@@ -1359,6 +1388,17 @@ func nativeWndProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 		}
 		return 0
 
+	case wmSetCursor:
+		if uint32(lp&0xFFFF) == htClient {
+			cid := a.cursorID
+			if cid == 0 {
+				cid = idcArrow
+			}
+			cur, _, _ := procLoadCursorW.Call(0, cid)
+			_, _, _ = procSetCursor.Call(cur)
+			return 1
+		}
+
 	case wmMouseMove:
 		a.mouseX = int32(int16(uint16(lp & 0xFFFF)))
 		a.mouseY = int32(int16(uint16((lp >> 16) & 0xFFFF)))
@@ -1379,16 +1419,27 @@ func nativeWndProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 				break
 			}
 		}
+		a.cursorID = cursorID
 		cur, _, _ := procLoadCursorW.Call(0, cursorID)
 		_, _, _ = procSetCursor.Call(cur)
+		prevTip := a.hoverTip
 		if newTip != a.hoverTip {
 			a.hoverTip = newTip
 			if newTip != "" {
 				a.tipText = newTip
+				a.tipX = a.mouseX
+				a.tipY = a.mouseY
 			}
+		} else if newTip != "" {
+			a.tipX = a.mouseX
+			a.tipY = a.mouseY
 		}
-		a.ensureAnim()
-		a.invalidate()
+		sb := a.sidebarW()
+		inRail := a.mouseX >= 0 && a.mouseX <= sb
+		if newTip != prevTip || inRail || a.animActive {
+			a.ensureAnim()
+			a.invalidate()
+		}
 		return 0
 
 	case wmMouseLeave:
@@ -1396,6 +1447,7 @@ func nativeWndProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 		a.mouseTracked = false
 		a.mouseX = -1
 		a.mouseY = -1
+		a.cursorID = idcArrow
 		a.hoverTip = ""
 		a.ensureAnim()
 		return 0
@@ -1594,13 +1646,13 @@ func (a *nativeApp) paint() {
 	var totalH int32
 	switch a.view {
 	case viewHome:
-		totalH = a.paintHome(memDC, cx, topH+a.homeTopPad()+yOff-a.scrollY, cw)
+		totalH = a.paintHome(memDC, cx, topH+a.homeTopPad()-a.scrollY, yOff, cw)
 	case viewQueue:
 		totalH = a.paintQueue(memDC, cx, topH+a.viewTopPad()+yOff-a.scrollY, cw)
 	case viewBatch:
-		totalH = a.paintBatch(memDC, cx, topH+a.viewTopPad()+yOff-a.scrollY, cw)
+		totalH = a.paintBatch(memDC, cx, topH+a.viewTopPad()-a.scrollY, yOff, cw)
 	case viewLibrary:
-		totalH = a.paintLibrary(memDC, cx, topH+a.viewTopPad()+yOff-a.scrollY, cw)
+		totalH = a.paintLibrary(memDC, cx, topH+a.viewTopPad()-a.scrollY, yOff, cw)
 	case viewSettings:
 		totalH = a.paintSettings(memDC, cx, topH+a.viewTopPad()+yOff-a.scrollY, cw)
 	}
@@ -1647,18 +1699,27 @@ func (a *nativeApp) paint() {
 		drawTextRect(memDC, a.fontSmall, toast, rect{tr.Left + a.px(12), tr.Top, tr.Right - a.px(12), tr.Bottom}, colText, dtCenter|dtVCenter|dtSingleLine|dtEndEllip)
 	}
 
-	// Smoothly fading & gently rising tooltip pill (only on icon-only buttons)
+	// Smoothly fading & gently rising tooltip pill anchored in place (clears sidebar divider cleanly)
 	if a.tipText != "" && a.tipFade > 0.04 {
 		alpha := easeOutCubic(a.tipFade)
 		tw := a.px(int32(len(a.tipText)*7 + 18))
-		tx := a.mouseX + a.px(14)
-		rise := int32((1.0 - alpha) * float64(a.px(5)))
-		ty := a.mouseY + a.px(16) + rise
+		rise := int32((1.0 - alpha) * float64(a.px(4)))
+		var tx, ty int32
+		if a.tipX < sb {
+			tx = sb + a.px(10)
+			ty = a.tipY - a.px(12) + rise
+		} else {
+			tx = a.tipX + a.px(14)
+			ty = a.tipY + a.px(16) + rise
+		}
 		if tx+tw > w-a.px(8) {
 			tx = w - tw - a.px(8)
 		}
+		if ty < a.px(8) {
+			ty = a.px(8)
+		}
 		if ty+a.px(26) > h-a.px(8) {
-			ty = a.mouseY - a.px(30) - rise
+			ty = a.tipY - a.px(30) - rise
 		}
 		tr := rect{tx, ty, tx + tw, ty + a.px(24)}
 		bg := lerpColor(colBG, colSurface, alpha)
@@ -1707,7 +1768,16 @@ func (a *nativeApp) paintSidebar(hdc uintptr, sb, h int32) {
 		{viewSettings, "settings", "Settings", "", false},
 	}
 
-	// Gliding active pill background & rounded inset vermilion indicator bar
+	// Pass 1: Non-active hover wash pills (drawn underneath the gliding active pill)
+	for i, it := range navItems {
+		r := a.sidebarNavRect(i, sb)
+		if a.view != it.id && a.navHover[i] > 0.02 {
+			hFill := lerpColor(colBar, colSurface, a.navHover[i])
+			drawRoundSolid(hdc, r, a.px(11), hFill)
+		}
+	}
+
+	// Pass 2: Gliding active pill background & rounded inset vermilion indicator bar
 	bsz := a.px(42)
 	gap := a.px(14)
 	bx := (sb - bsz) / 2
@@ -1719,22 +1789,18 @@ func (a *nativeApp) paintSidebar(hdc uintptr, sb, h int32) {
 
 	indInset := a.px(9)
 	indL := a.px(5)
-	indR := indL + a.px(3)
-	drawRoundSolid(hdc, rect{indL, pillRect.Top + indInset, indR, pillRect.Bottom - indInset}, a.px(3), colAccent)
+	indW := maxI32(3, a.px(3))
+	drawRoundSolid(hdc, rect{indL, pillRect.Top + indInset, indL + indW, pillRect.Bottom - indInset}, indW, colAccent)
 
+	// Pass 3: Icons, badges, and hitboxes always cleanly on top
 	for i, it := range navItems {
 		r := a.sidebarNavRect(i, sb)
 		active := a.view == it.id
 		hv := a.navHover[i]
 		ic := lerpColor(colMuted, colText, hv)
-		if !active && hv > 0.02 {
-			hFill := lerpColor(colBar, colSurface, hv)
-			drawRoundSolid(hdc, r, a.px(11), hFill)
-		}
 		if active {
 			ic = colText
 		}
-		// Subtle hover lift (up to 1px on hover while keeping icons razor-sharp)
 		lift := int32(0)
 		if !active && hv > 0.55 {
 			lift = a.px(1)
@@ -1752,9 +1818,14 @@ func (a *nativeApp) paintSidebar(hdc uintptr, sb, h int32) {
 		}
 		id := it.id
 		a.addHit(r, it.tip, func() {
-			if id == viewHome && a.view == viewHome && (a.searchMode || a.searchBusy) {
-				a.clearSearchMode()
-				return
+			if id == viewHome && a.view == viewHome {
+				a.mu.Lock()
+				inSearch := a.searchMode || a.searchBusy
+				a.mu.Unlock()
+				if inSearch {
+					a.clearSearchMode()
+					return
+				}
 			}
 			a.setView(id)
 		})
@@ -1892,7 +1963,7 @@ func (a *nativeApp) paintTopbar(hdc uintptr, sb, topH, w int32) {
 	}
 }
 
-func (a *nativeApp) paintHome(hdc uintptr, x, y, w int32) int32 {
+func (a *nativeApp) paintHome(hdc uintptr, x, y, yOff, w int32) int32 {
 	startY := y
 	ver, status, ready, ffReady, _, ffPct, ffBusy := a.engine.EngineState()
 	a.mu.Lock()
@@ -1901,6 +1972,7 @@ func (a *nativeApp) paintHome(hdc uintptr, x, y, w int32) int32 {
 	searchBusy := a.searchBusy
 	searchErr := a.searchErr
 	results := append([]SearchResult(nil), a.results...)
+	stats := a.libStats
 	clip := a.clipURL
 	dismiss := a.dismissClip
 	a.mu.Unlock()
@@ -1968,7 +2040,6 @@ func (a *nativeApp) paintHome(hdc uintptr, x, y, w int32) int32 {
 			activeJobs = append(activeJobs, j)
 		}
 	}
-	stats := a.engine.GetLibraryStats()
 	gap := a.px(10)
 	sw := (w - gap*3) / 4
 	sh := a.px(48)
@@ -2526,7 +2597,7 @@ func (a *nativeApp) paintQueue(hdc uintptr, x, y, w int32) int32 {
 	return y - startY
 }
 
-func (a *nativeApp) paintBatch(hdc uintptr, x, y, w int32) int32 {
+func (a *nativeApp) paintBatch(hdc uintptr, x, y, yOff, w int32) int32 {
 	startY := y
 	pr := rect{x, y, x + w, y + a.px(214)}
 	drawRoundBox(hdc, pr, a.px(10), colSurface, colBorder)
@@ -2624,7 +2695,7 @@ func (a *nativeApp) paintBatch(hdc uintptr, x, y, w int32) int32 {
 	return y - startY
 }
 
-func (a *nativeApp) paintLibrary(hdc uintptr, x, y, w int32) int32 {
+func (a *nativeApp) paintLibrary(hdc uintptr, x, y, yOff, w int32) int32 {
 	startY := y
 	chips := []struct{ id, icon, tip string }{
 		{"all", "batch", "All"},
@@ -2652,7 +2723,7 @@ func (a *nativeApp) paintLibrary(hdc uintptr, x, y, w int32) int32 {
 	})
 	y += a.px(42)
 	fillSolidRect(hdc, rect{x, y, x + w, y + 1}, colBorder)
-	y += a.px(6)
+	y += a.px(6) + yOff
 
 	flt := strings.ToLower(strings.TrimSpace(getEditText(a.editLibFlt)))
 	a.mu.Lock()

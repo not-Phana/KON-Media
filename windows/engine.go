@@ -159,6 +159,8 @@ type MediaEngine struct {
 	maxWorkers    int
 	engineVersion string
 	engineStatus  string
+	ytdlpReady    bool
+	ffmpegReady   bool
 	ffmpegStatus  string
 	ffmpegPct     int
 	ffmpegBusy    bool
@@ -311,6 +313,7 @@ func (e *MediaEngine) ffmpegDir() string {
 func (e *MediaEngine) initEngineStatus() {
 	hasFF := e.ffmpegDir() != ""
 	e.mu.Lock()
+	e.ffmpegReady = hasFF
 	if hasFF {
 		e.ffmpegStatus = "Ready"
 	} else {
@@ -323,14 +326,17 @@ func (e *MediaEngine) initEngineStatus() {
 		e.mu.Lock()
 		e.engineVersion = ver
 		e.engineStatus = "Ready"
+		e.ytdlpReady = true
 		e.mu.Unlock()
 		return
 	}
 	e.mu.Lock()
+	e.ytdlpReady = false
 	e.engineStatus = "Downloading engine"
 	e.mu.Unlock()
 	if _, err := e.UpdateEngine(); err != nil {
 		e.mu.Lock()
+		e.ytdlpReady = false
 		e.engineStatus = "Engine missing"
 		e.mu.Unlock()
 	}
@@ -351,7 +357,7 @@ func (e *MediaEngine) readYtdlpVersion(path string) string {
 func (e *MediaEngine) EngineState() (version, status string, ready bool, ffReady bool, ffStatus string, ffPct int, ffBusy bool) {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
-	ready = e.ytdlpPath() != "" && e.engineStatus != "Updating"
+	ready = e.ytdlpReady && e.engineStatus != "Updating"
 	if e.engineStatus != "" {
 		status = e.engineStatus
 	} else if ready {
@@ -359,7 +365,7 @@ func (e *MediaEngine) EngineState() (version, status string, ready bool, ffReady
 	} else {
 		status = "Not installed"
 	}
-	ffReady = e.ffmpegDir() != ""
+	ffReady = e.ffmpegReady
 	ffStatus = e.ffmpegStatus
 	if ffReady && !e.ffmpegBusy {
 		ffStatus = "Ready"
@@ -492,6 +498,7 @@ func (e *MediaEngine) InstallFFmpeg() error {
 		}
 		_ = os.Remove(zipPath)
 		e.mu.Lock()
+		e.ffmpegReady = true
 		e.ffmpegPct = 100
 		e.ffmpegStatus = "Ready"
 		e.mu.Unlock()

@@ -3,6 +3,7 @@
 package main
 
 import (
+	"math"
 	"syscall"
 	"unsafe"
 )
@@ -141,24 +142,23 @@ func drawIcon(hdc uintptr, name string, r rect, col uintptr, stroke int32) {
 
 	case "settings":
 		withPen(hdc, sw, col, func() {
-			l, t := p(8.8, 8.8)
-			ri, b := p(15.2, 15.2)
-			_, _, _ = procEllipse.Call(hdc, uintptr(l), uintptr(t), uintptr(ri), uintptr(b))
-			l, t = p(5.8, 5.8)
-			ri, b = p(18.2, 18.2)
-			_, _, _ = procEllipse.Call(hdc, uintptr(l), uintptr(t), uintptr(ri), uintptr(b))
-			// 8 solid gear teeth connected to the outer ring
-			ticks := [][4]float64{
-				{12, 3.0, 12, 5.8}, {12, 18.2, 12, 21.0},
-				{3.0, 12, 5.8, 12}, {18.2, 12, 21.0, 12},
-				{5.6, 5.6, 7.6, 7.6}, {16.4, 16.4, 18.4, 18.4},
-				{18.4, 5.6, 16.4, 7.6}, {7.6, 16.4, 5.6, 18.4},
+			const teeth = 8
+			pts := make([]point, 0, teeth*4)
+			for i := 0; i < teeth; i++ {
+				base := float64(i) * (2.0 * math.Pi / float64(teeth))
+				// 4 points per tooth: valley -> rising flank -> tip -> falling flank
+				angles := [4]float64{base - 0.30, base - 0.16, base + 0.16, base + 0.30}
+				radii := [4]float64{6.7, 9.4, 9.4, 6.7}
+				for j := 0; j < 4; j++ {
+					px := 12.0 + math.Cos(angles[j])*radii[j]
+					py := 12.0 + math.Sin(angles[j])*radii[j]
+					pts = append(pts, pt(px, py))
+				}
 			}
-			for _, tk := range ticks {
-				x1, y1 := p(tk[0], tk[1])
-				x2, y2 := p(tk[2], tk[3])
-				strokeLine(hdc, x1, y1, x2, y2)
-			}
+			drawPoly(hdc, pts)
+			l, t := p(9.0, 9.0)
+			ri, b := p(15.0, 15.0)
+			_, _, _ = procEllipse.Call(hdc, uintptr(l), uintptr(t), uintptr(ri), uintptr(b))
 		})
 
 	case "folder":
