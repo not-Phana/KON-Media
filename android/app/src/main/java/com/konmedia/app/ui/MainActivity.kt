@@ -790,7 +790,16 @@ class MainActivity : AppCompatActivity() {
                 if (info.isUpdateAvailable) {
                     availableAppUpdate = info
                     binding.viewUpdateDot.visibility = View.VISIBLE
-                    appUpdateStatusLine = "New version ready · v${info.remoteVersionName}"
+                    val sizeMb = if (info.activeDownloadSize > 0L) {
+                        String.format(" · %.1f MB", info.activeDownloadSize / (1024.0 * 1024.0))
+                    } else {
+                        ""
+                    }
+                    appUpdateStatusLine = if (info.isDeltaUpdate) {
+                        "Patch ready · v${info.remoteVersionName}$sizeMb"
+                    } else {
+                        "New version ready · v${info.remoteVersionName}$sizeMb"
+                    }
                 } else {
                     availableAppUpdate = null
                     binding.viewUpdateDot.visibility = View.GONE
@@ -828,13 +837,22 @@ class MainActivity : AppCompatActivity() {
                     availableAppUpdate = info
                     binding.viewUpdateDot.visibility = View.VISIBLE
                     if (prefs.wifiOnly && !MediaRepository.isOnWifi(this@MainActivity)) {
-                        appUpdateStatusLine = "v${info.remoteVersionName} ready — connect to Wi-Fi"
+                        val sizeMb = if (info.activeDownloadSize > 0L) {
+                            String.format(" (%.1f MB)", info.activeDownloadSize / (1024.0 * 1024.0))
+                        } else {
+                            ""
+                        }
+                        appUpdateStatusLine = "v${info.remoteVersionName}$sizeMb — connect to Wi-Fi"
                         isAppUpdateBusy = false
                         appUpdateProgressPct = 0
                         refreshSettingsAppUpdateUi()
                         Toast.makeText(this@MainActivity, "Wi-Fi only — connect to Wi-Fi", Toast.LENGTH_SHORT).show()
                     } else {
-                        appUpdateStatusLine = "Found v${info.remoteVersionName} — downloading…"
+                        appUpdateStatusLine = if (info.isDeltaUpdate) {
+                            "Downloading patch v${info.remoteVersionName}…"
+                        } else {
+                            "Found v${info.remoteVersionName} — downloading…"
+                        }
                         isAppUpdateBusy = false
                         refreshSettingsAppUpdateUi()
                         startAppUpdateDownload(info)
@@ -866,24 +884,42 @@ class MainActivity : AppCompatActivity() {
         }
         isAppUpdateBusy = true
         appUpdateProgressPct = 0
-        appUpdateStatusLine = "Downloading v${info.remoteVersionName}…"
+        var activePhase = if (info.isDeltaUpdate) "Patch" else "Downloading"
+        appUpdateStatusLine = "$activePhase · v${info.remoteVersionName}…"
         refreshSettingsAppUpdateUi()
 
         lifecycleScope.launch {
             try {
-                val apkFile = AppUpdater.downloadUpdate(this@MainActivity, info) { pct, downloaded, total ->
-                    runOnUiThread {
-                        appUpdateProgressPct = pct
-                        val dlMb = downloaded / (1024.0 * 1024.0)
-                        appUpdateStatusLine = if (total > 0L && pct >= 0) {
-                            val totalMb = total / (1024.0 * 1024.0)
-                            String.format("Downloading %d%% · %.1f / %.1f MB", pct, dlMb, totalMb)
-                        } else {
-                            String.format("Downloading · %.1f MB", dlMb)
+                val apkFile = AppUpdater.downloadUpdate(
+                    ctx = this@MainActivity,
+                    info = info,
+                    onProgress = { pct, downloaded, total ->
+                        runOnUiThread {
+                            appUpdateProgressPct = pct
+                            val dlMb = downloaded / (1024.0 * 1024.0)
+                            appUpdateStatusLine = when {
+                                activePhase == "Applying patch" && pct >= 0 ->
+                                    String.format("Applying patch %d%%", pct)
+                                activePhase == "Applying patch" ->
+                                    "Applying patch…"
+                                total > 0L && pct >= 0 -> {
+                                    val totalMb = total / (1024.0 * 1024.0)
+                                    String.format("%s %d%% · %.1f / %.1f MB", activePhase, pct, dlMb, totalMb)
+                                }
+                                else ->
+                                    String.format("%s · %.1f MB", activePhase, dlMb)
+                            }
+                            refreshSettingsAppUpdateUi()
                         }
-                        refreshSettingsAppUpdateUi()
+                    },
+                    onStatus = { statusText ->
+                        runOnUiThread {
+                            activePhase = statusText.removeSuffix("…")
+                            appUpdateStatusLine = statusText
+                            refreshSettingsAppUpdateUi()
+                        }
                     }
-                }
+                )
                 downloadedUpdateApk = apkFile
                 isAppUpdateBusy = false
                 appUpdateProgressPct = 100
