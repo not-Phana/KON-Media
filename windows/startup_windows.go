@@ -1,0 +1,126 @@
+//go:build windows
+
+package main
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+)
+
+const (
+	runRegistryKey  = `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`
+	runRegistryName = "KON Media"
+	createNoWindow  = 0x08000000
+)
+
+func hideWindow(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		HideWindow:    true,
+		CreationFlags: createNoWindow,
+	}
+}
+
+func killProcessTree(cmd *exec.Cmd) {
+	if cmd == nil || cmd.Process == nil {
+		return
+	}
+	pid := strconv.Itoa(cmd.Process.Pid)
+	kill := exec.Command("taskkill", "/T", "/F", "/PID", pid)
+	hideWindow(kill)
+	_ = kill.Run()
+	_ = cmd.Process.Kill()
+}
+
+func isStartupEnabled() bool {
+	cmd := exec.Command("reg", "query", runRegistryKey, "/v", runRegistryName)
+	hideWindow(cmd)
+	out, err := cmd.Output()
+	if err != nil {
+		return false
+	}
+	return strings.Contains(strings.ToLower(string(out)), strings.ToLower(runRegistryName))
+}
+
+func setStartupEnabled(enable bool) error {
+	if !enable {
+		cmd := exec.Command("reg", "delete", runRegistryKey, "/v", runRegistryName, "/f")
+		hideWindow(cmd)
+		_ = cmd.Run()
+		return nil
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	absExe, err := filepath.Abs(exe)
+	if err != nil {
+		absExe = exe
+	}
+	value := fmt.Sprintf(`"%s" --background`, absExe)
+	cmd := exec.Command("reg", "add", runRegistryKey, "/v", runRegistryName, "/t", "REG_SZ", "/d", value, "/f")
+	hideWindow(cmd)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("failed to enable startup: %s (%w)", strings.TrimSpace(string(out)), err)
+	}
+	return nil
+}
+
+func openAppWindow(url string) {
+	candidates := []string{
+		filepath.Join(os.Getenv("ProgramFiles(x86)"), "Microsoft", "Edge", "Application", "msedge.exe"),
+		filepath.Join(os.Getenv("ProgramFiles"), "Microsoft", "Edge", "Application", "msedge.exe"),
+		filepath.Join(os.Getenv("LOCALAPPDATA"), "Microsoft", "Edge", "Application", "msedge.exe"),
+		filepath.Join(os.Getenv("ProgramFiles"), "Google", "Chrome", "Application", "chrome.exe"),
+		filepath.Join(os.Getenv("ProgramFiles(x86)"), "Google", "Chrome", "Application", "chrome.exe"),
+	}
+	for _, bin := range candidates {
+		if bin == "" {
+			continue
+		}
+		if _, err := os.Stat(bin); err == nil {
+			cmd := exec.Command(bin, "--app="+url, "--window-size=1180,780")
+			hideWindow(cmd)
+			if err := cmd.Start(); err == nil {
+				return
+			}
+		}
+	}
+	// Fallback to Windows default browser
+	cmd := exec.Command("rundll32", "url.dll,FileProtocolHandler", url)
+	hideWindow(cmd)
+	_ = cmd.Start()
+}
+
+func revealInExplorer(targetPath string, isFile bool) error {
+	var cmd *exec.Cmd
+	if isFile {
+		cmd = exec.Command("explorer.exe", "/select,", targetPath)
+	} else {
+		cmd = exec.Command("explorer.exe", targetPath)
+	}
+	return cmd.Start()
+}
+
+func defaultPaths() (dataDir string, downloadDir string) {
+	localAppData := os.Getenv("LOCALAPPDATA")
+	if localAppData == "" {
+		localAppData, _ = os.UserConfigDir()
+	}
+	dataDir = filepath.Join(localAppData, "KON-Media")
+	home, _ := os.UserHomeDir()
+	downloadDir = filepath.Join(home, "Downloads", "KON Media")
+	return
+}
+
+func ytdlpAssetURL() string {
+	return "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe"
+}
+
+func ytdlpBinaryName() string {
+	return "yt-dlp.exe"
+}

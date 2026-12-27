@@ -1,0 +1,789 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>KON Media</title>
+<link rel="icon" type="image/png" href="pk-intelligence.png" />
+<style>
+  :root {
+    --bg: #111110;
+    --bar: #141311;
+    --surface: #191816;
+    --alt: #22211E;
+    --border: #2D2B27;
+    --text: #F4F1EA;
+    --muted: #A6A197;
+    --subtle: #706C64;
+    --accent: #E04032;
+    --success: #5CB87A;
+    --warning: #D99B38;
+    --danger: #E05A4E;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; background: var(--bg); color: var(--text); font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif; font-size: 14px; -webkit-font-smoothing: antialiased; }
+  .mono { font-family: "Cascadia Code", "SFMono-Regular", Consolas, Menlo, monospace; font-variant-numeric: tabular-nums; }
+  button, input, select { font: inherit; color: inherit; }
+  button { cursor: pointer; background: none; border: none; }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+
+  .app { display: grid; grid-template-columns: 224px 1fr; height: 100vh; overflow: hidden; }
+  .sidebar { background: var(--bar); border-right: 1px solid var(--border); display: flex; flex-direction: column; padding: 16px 12px; gap: 16px; }
+  .brand { display: flex; align-items: center; gap: 10px; padding: 4px 8px; }
+  .brand-title { font-size: 17px; font-weight: 600; letter-spacing: -0.02em; }
+  .nav { display: flex; flex-direction: column; gap: 4px; }
+  .nav-btn { display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 10px; border-radius: 8px; color: var(--muted); font-size: 13.5px; font-weight: 500; transition: background 120ms, color 120ms; }
+  .nav-btn:hover { background: var(--alt); color: var(--text); }
+  .nav-btn.active { background: rgba(224, 64, 50, 0.14); color: var(--text); }
+  .nav-btn.active svg { color: var(--accent); }
+  .nav-count { margin-left: auto; font-size: 11px; color: var(--muted); }
+  .sidebar-foot { margin-top: auto; padding-top: 12px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 4px; }
+  .engine-line { display: flex; align-items: center; gap: 8px; padding: 6px 8px; font-size: 12px; color: var(--subtle); }
+  .status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--subtle); flex-shrink: 0; }
+  .status-dot.ready { background: var(--success); }
+  .status-dot.busy { background: var(--warning); }
+
+  .main { display: flex; flex-direction: column; min-width: 0; height: 100vh; overflow: hidden; }
+  .topbar { height: 60px; flex-shrink: 0; border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 12px; padding: 0 24px; }
+  .page-title { font-size: 16px; font-weight: 600; white-space: nowrap; }
+  .search-wrap { flex: 1; max-width: 680px; display: flex; align-items: center; gap: 8px; }
+  .search-box { flex: 1; height: 40px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; display: flex; align-items: center; gap: 8px; padding: 0 10px; }
+  .search-box:focus-within { border-color: #4a463f; }
+  .search-box input { flex: 1; background: none; border: none; outline: none; font-size: 13.5px; color: var(--text); }
+  .search-box input::placeholder { color: var(--subtle); }
+  .btn-primary { height: 40px; padding: 0 16px; border-radius: 8px; background: var(--text); color: var(--bg); font-size: 13px; font-weight: 600; transition: opacity 120ms; }
+  .btn-primary:hover { opacity: 0.9; }
+  .btn-sm { height: 32px; padding: 0 12px; border-radius: 8px; font-size: 12px; font-weight: 500; }
+  .btn-outline { border: 1px solid var(--border); color: var(--text); background: transparent; transition: background 120ms; }
+  .btn-outline:hover { background: var(--alt); }
+  .btn-solid-sm { background: var(--text); color: var(--bg); font-weight: 600; }
+  .btn-solid-sm:hover { opacity: 0.9; }
+  .btn-icon { width: 32px; height: 32px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; color: var(--muted); }
+  .btn-icon:hover { background: var(--alt); color: var(--text); }
+
+  .content { flex: 1; overflow-y: auto; padding: 0 24px 32px; }
+  .view { display: none; }
+  .view.active { display: block; }
+
+  .progress-line { height: 2px; background: var(--border); position: relative; overflow: hidden; display: none; }
+  .progress-line.show { display: block; }
+  .progress-line::after { content: ""; position: absolute; left: -35%; top: 0; bottom: 0; width: 35%; background: var(--accent); animation: slide 1s linear infinite; }
+  @keyframes slide { from { left: -35%; } to { left: 100%; } }
+
+  /* Search Grid */
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 20px 18px; padding-top: 20px; }
+  .film-card { display: flex; flex-direction: column; border-bottom: 1px solid var(--border); padding-bottom: 14px; }
+  .thumb-wrap { position: relative; aspect-ratio: 16/9; background: var(--surface); border-radius: 8px; overflow: hidden; cursor: pointer; }
+  .thumb-wrap img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .dur-tag { position: absolute; right: 8px; bottom: 8px; background: rgba(17,17,16,0.88); color: var(--text); padding: 2px 6px; border-radius: 4px; font-size: 11px; }
+  .film-title { margin-top: 10px; font-size: 14.5px; font-weight: 500; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .film-foot { margin-top: 8px; display: flex; align-items: center; gap: 8px; }
+  .film-meta { flex: 1; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* Rows (Queue / Library) */
+  .row-list { display: flex; flex-direction: column; }
+  .job-row, .lib-row { padding: 16px 0; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 10px; }
+  .lib-row { flex-direction: row; align-items: center; gap: 14px; padding: 14px 0; }
+  .job-head { display: flex; align-items: center; gap: 12px; }
+  .job-thumb { width: 92px; height: 52px; border-radius: 6px; background: var(--surface); object-fit: cover; flex-shrink: 0; }
+  .job-info { flex: 1; min-width: 0; }
+  .job-title { font-size: 14px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .job-sub { margin-top: 4px; display: flex; align-items: center; gap: 8px; font-size: 12px; }
+  .badge { background: var(--alt); color: var(--muted); padding: 1px 6px; border-radius: 4px; font-size: 11px; }
+  .track { height: 4px; background: var(--border); border-radius: 2px; overflow: hidden; }
+  .track-fill { height: 100%; background: var(--text); transition: width 180ms linear; }
+  .track-fill.paused { background: var(--warning); }
+  .track-fill.done { background: var(--success); }
+  .track-fill.failed { background: var(--danger); }
+  .job-foot { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+  .lib-icon { width: 44px; height: 44px; border-radius: 8px; background: var(--surface); border: 1px solid var(--border); display: flex; align-items: center; justify-content: center; color: var(--muted); flex-shrink: 0; cursor: pointer; }
+  .lib-info { flex: 1; min-width: 0; cursor: pointer; }
+  .lib-name { font-size: 14px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lib-meta { margin-top: 3px; font-size: 12px; color: var(--subtle); }
+
+  .toolbar { display: flex; align-items: center; justify-content: space-between; padding: 16px 0 8px; gap: 12px; border-bottom: 1px solid var(--border); }
+  .chips { display: flex; gap: 8px; flex-wrap: wrap; }
+  .chip { height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--alt); color: var(--muted); font-size: 12.5px; font-weight: 500; }
+  .chip.active { background: var(--text); color: var(--bg); border-color: var(--text); }
+
+  .empty { padding: 80px 24px; text-align: center; color: var(--subtle); display: flex; flex-direction: column; align-items: center; gap: 12px; }
+  .empty p { font-size: 13.5px; }
+
+  /* Settings */
+  .settings-wrap { max-width: 640px; padding-top: 12px; }
+  .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 0; border-bottom: 1px solid var(--border); }
+  .setting-label { font-size: 14px; font-weight: 500; }
+  .setting-desc { font-size: 12px; color: var(--subtle); margin-top: 3px; }
+  .switch { position: relative; width: 42px; height: 24px; flex-shrink: 0; }
+  .switch input { opacity: 0; width: 0; height: 0; }
+  .switch-track { position: absolute; inset: 0; border-radius: 12px; background: var(--alt); border: 1px solid var(--border); transition: background 150ms; cursor: pointer; }
+  .switch-track::before { content: ""; position: absolute; width: 16px; height: 16px; left: 3px; top: 3px; border-radius: 50%; background: var(--muted); transition: transform 150ms, background 150ms; }
+  .switch input:checked + .switch-track { background: var(--text); border-color: var(--text); }
+  .switch input:checked + .switch-track::before { transform: translateX(18px); background: var(--bg); }
+
+  .pk-card { margin-top: 20px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px; display: flex; align-items: center; gap: 14px; }
+  .pk-card img { width: 48px; height: 48px; border-radius: 6px; border: 1px solid var(--border); object-fit: cover; background: #000; }
+
+  /* Modals & Player */
+  .backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.72); display: none; align-items: center; justify-content: center; z-index: 50; padding: 20px; }
+  .backdrop.open { display: flex; }
+  .modal { width: 100%; max-width: 460px; background: #161513; border: 1px solid var(--border); border-radius: 12px; padding: 20px; }
+  .modal h3 { font-size: 16px; font-weight: 600; margin-bottom: 12px; }
+  .modal-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+  .player-modal { position: fixed; inset: 0; background: #000; display: none; flex-direction: column; z-index: 60; }
+  .player-modal.open { display: flex; }
+  .player-top { height: 52px; padding: 0 16px; display: flex; align-items: center; gap: 12px; background: rgba(17,17,16,0.92); border-bottom: 1px solid var(--border); }
+  .player-title { flex: 1; font-size: 14px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .player-stage { flex: 1; display: flex; align-items: center; justify-content: center; min-height: 0; }
+  .player-stage video { width: 100%; height: 100%; max-height: 100%; background: #000; outline: none; }
+  .player-bar { height: 48px; padding: 0 16px; display: flex; align-items: center; gap: 10px; background: rgba(17,17,16,0.92); border-top: 1px solid var(--border); font-size: 12px; color: var(--muted); }
+  .player-bar select { background: var(--alt); border: 1px solid var(--border); border-radius: 6px; padding: 3px 6px; color: var(--text); font-size: 12px; }
+
+  .toast { position: fixed; bottom: 20px; right: 20px; background: var(--surface); border: 1px solid var(--border); color: var(--text); padding: 10px 14px; border-radius: 8px; font-size: 13px; display: none; z-index: 80; }
+  .toast.show { display: block; }
+
+  @media (max-width: 720px) {
+    .app { grid-template-columns: 1fr; grid-template-rows: 1fr auto; }
+    .sidebar { order: 2; flex-direction: row; padding: 6px 10px; border-right: none; border-top: 1px solid var(--border); align-items: center; justify-content: space-around; }
+    .brand, .sidebar-foot { display: none; }
+    .nav { flex-direction: row; width: 100%; justify-content: space-around; }
+    .topbar { padding: 0 12px; }
+    .content { padding: 0 12px 24px; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <svg width="24" height="24" viewBox="0 0 58 58">
+        <g transform="translate(-25,-25)">
+          <clipPath id="konClip"><path d="M31.50,34.45 Q31.50,25.50 39.28,29.93 L73.57,49.48 Q81.50,54.00 73.57,58.52 L39.28,78.07 Q31.50,82.50 31.50,73.55 Z"/></clipPath>
+          <g clip-path="url(#konClip)">
+            <path d="M31.50,34.45 Q31.50,25.50 39.28,29.93 L73.57,49.48 Q81.50,54.00 73.57,58.52 L39.28,78.07 Q31.50,82.50 31.50,73.55 Z" fill="#F4F1EA"/>
+            <path d="M15.40,84.54 L91.46,41.19 L100.38,56.82 L24.31,100.18 Z" fill="#E04032"/>
+          </g>
+          <path d="M45.40,41.30 L53.60,45.98 L53.60,52.10 L61.00,52.10 L49.50,65.10 L38.00,52.10 L45.40,52.10 Z" fill="#111110"/>
+        </g>
+      </svg>
+      <span class="brand-title">KON Media</span>
+    </div>
+    <nav class="nav">
+      <button class="nav-btn active" data-view="search">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+        Search
+      </button>
+      <button class="nav-btn" data-view="downloads">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 19h16"/></svg>
+        Downloads
+        <span class="nav-count mono" id="navQueueCount"></span>
+      </button>
+      <button class="nav-btn" data-view="library">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M10 9l5 3-5 3z"/></svg>
+        Library
+      </button>
+      <button class="nav-btn" data-view="settings">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        Settings
+      </button>
+    </nav>
+    <div class="sidebar-foot">
+      <div class="engine-line">
+        <span class="status-dot" id="engineDot"></span>
+        <span class="mono" id="engineLabel">Checking engine</span>
+      </div>
+      <div class="engine-line" style="font-size:11px">PK Intelligence · Windows</div>
+    </div>
+  </aside>
+
+  <div class="main">
+    <header class="topbar">
+      <div class="search-wrap" id="searchBarWrap">
+        <div class="search-box">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#706C64" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+          <input id="searchInput" type="text" placeholder="Search YouTube or paste any link" autocomplete="off" />
+          <button class="btn-icon" id="pasteBtn" title="Paste from clipboard">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+          </button>
+        </div>
+        <button class="btn-primary" id="goBtn">Go</button>
+      </div>
+      <div class="page-title" id="topPageTitle" style="display:none"></div>
+      <button class="btn-sm btn-outline" id="openFolderTop" style="margin-left:auto">Open folder</button>
+    </header>
+    <div class="progress-line" id="searchProgress"></div>
+
+    <main class="content">
+      <!-- SEARCH -->
+      <section class="view active" id="view-search">
+        <div class="grid" id="searchGrid"></div>
+        <div class="empty" id="searchEmpty">
+          <svg width="42" height="42" viewBox="0 0 58 58" style="opacity:0.85">
+            <g transform="translate(-25,-25)">
+              <clipPath id="konClip2"><path d="M31.50,34.45 Q31.50,25.50 39.28,29.93 L73.57,49.48 Q81.50,54.00 73.57,58.52 L39.28,78.07 Q31.50,82.50 31.50,73.55 Z"/></clipPath>
+              <g clip-path="url(#konClip2)">
+                <path d="M31.50,34.45 Q31.50,25.50 39.28,29.93 L73.57,49.48 Q81.50,54.00 73.57,58.52 L39.28,78.07 Q31.50,82.50 31.50,73.55 Z" fill="#F4F1EA"/>
+                <path d="M15.40,84.54 L91.46,41.19 L100.38,56.82 L24.31,100.18 Z" fill="#E04032"/>
+              </g>
+              <path d="M45.40,41.30 L53.60,45.98 L53.60,52.10 L61.00,52.10 L49.50,65.10 L38.00,52.10 L45.40,52.10 Z" fill="#111110"/>
+            </g>
+          </svg>
+          <p id="searchEmptyText">Search videos or paste a direct link</p>
+        </div>
+      </section>
+
+      <!-- DOWNLOADS -->
+      <section class="view" id="view-downloads">
+        <div class="toolbar">
+          <span class="mono" style="font-size:13px;color:var(--muted)" id="queueSummary">Queue</span>
+          <button class="btn-sm btn-outline" id="clearFinishedBtn">Clear finished</button>
+        </div>
+        <div class="row-list" id="queueList"></div>
+        <div class="empty" id="queueEmpty" style="display:none"><p>Download queue is empty</p></div>
+      </section>
+
+      <!-- LIBRARY -->
+      <section class="view" id="view-library">
+        <div class="toolbar">
+          <div class="chips" id="libFilterChips">
+            <button class="chip active" data-filter="all">All</button>
+            <button class="chip" data-filter="video">Video</button>
+            <button class="chip" data-filter="audio">Audio</button>
+          </div>
+          <button class="btn-sm btn-outline" id="refreshLibBtn">Refresh</button>
+        </div>
+        <div class="row-list" id="libList"></div>
+        <div class="empty" id="libEmpty" style="display:none"><p>No saved media yet</p></div>
+      </section>
+
+      <!-- SETTINGS -->
+      <section class="view" id="view-settings">
+        <div class="settings-wrap">
+          <div class="setting-row" style="flex-direction:column;align-items:flex-start;gap:10px">
+            <div>
+              <div class="setting-label">Default quality</div>
+              <div class="setting-desc">Pre-selected when downloading videos</div>
+            </div>
+            <div class="chips" id="defaultQualityChips">
+              <button class="chip" data-q="1080">1080p</button>
+              <button class="chip" data-q="720">720p</button>
+              <button class="chip" data-q="480">480p</button>
+              <button class="chip" data-q="best">Best</button>
+              <button class="chip" data-q="audio_mp3">MP3</button>
+              <button class="chip" data-q="audio_m4a">M4A</button>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div>
+              <div class="setting-label">Start with Windows</div>
+              <div class="setting-desc">Runs quietly in the background when you sign in to Windows</div>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="startupToggle" />
+              <span class="switch-track"></span>
+            </label>
+          </div>
+
+          <div class="setting-row">
+            <div>
+              <div class="setting-label">Downloads folder</div>
+              <div class="setting-desc mono" id="downloadDirText">Downloads\KON Media</div>
+            </div>
+            <button class="btn-sm btn-outline" id="openFolderBtn">Open</button>
+          </div>
+
+          <div class="setting-row">
+            <div>
+              <div class="setting-label">Engine (yt-dlp)</div>
+              <div class="setting-desc mono" id="engineDetailText">Checking</div>
+            </div>
+            <button class="btn-sm btn-solid-sm" id="updateEngineBtn">Update</button>
+          </div>
+
+          <div class="pk-card">
+            <img src="pk-intelligence.png" alt="PK Intelligence" />
+            <div>
+              <div style="font-size:12px;color:var(--subtle)">Made by</div>
+              <div style="font-size:15px;font-weight:600;margin-top:2px">PK Intelligence</div>
+              <div class="mono" style="font-size:11.5px;color:var(--muted);margin-top:2px" id="aboutVersion">KON Media Windows v1.0.0</div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<!-- Format Picker Modal -->
+<div class="backdrop" id="formatBackdrop">
+  <div class="modal">
+    <h3 id="fmtTitle">Download</h3>
+    <div style="font-size:12px;color:var(--muted);margin-bottom:14px" id="fmtMeta"></div>
+    <div class="chips" id="fmtChips"></div>
+    <div class="modal-foot">
+      <button class="btn-sm btn-outline" id="fmtCancel">Cancel</button>
+      <button class="btn-sm btn-outline" id="fmtWatch">Watch</button>
+      <button class="btn-sm btn-solid-sm" id="fmtDownload">Download</button>
+    </div>
+  </div>
+</div>
+
+<!-- Built-in Cinema Player -->
+<div class="player-modal" id="playerModal">
+  <div class="player-top">
+    <div class="player-title" id="playerTitle">Playing</div>
+    <button class="btn-sm btn-outline" id="playerClose">Close</button>
+  </div>
+  <div class="player-stage">
+    <video id="videoEl" controls playsinline></video>
+  </div>
+  <div class="player-bar">
+    <label>Speed
+      <select id="playerSpeed">
+        <option value="0.5">0.5x</option>
+        <option value="0.75">0.75x</option>
+        <option value="1" selected>1x</option>
+        <option value="1.25">1.25x</option>
+        <option value="1.5">1.5x</option>
+        <option value="2">2x</option>
+      </select>
+    </label>
+    <button class="btn-sm btn-outline" id="playerLoop">Loop: Off</button>
+    <button class="btn-sm btn-outline" id="playerPip">PiP</button>
+    <span style="margin-left:auto" class="mono">Space play · ←/→ 10s · F fullscreen · Esc close</span>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const DEFAULT_FORMATS = [
+  { id: '1080', label: '1080p MP4', ext: 'mp4', isAudio: false, formatSelector: 'bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=1080]+bestaudio/best[height<=1080][ext=mp4]/best[height<=1080]/best' },
+  { id: '720', label: '720p MP4', ext: 'mp4', isAudio: false, formatSelector: 'bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=720]+bestaudio/best[height<=720][ext=mp4]/best[height<=720]/best' },
+  { id: '480', label: '480p MP4', ext: 'mp4', isAudio: false, formatSelector: 'bestvideo[height<=480][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=480]+bestaudio/best[height<=480][ext=mp4]/best[height<=480]/best' },
+  { id: 'best', label: 'Best MP4', ext: 'mp4', isAudio: false, formatSelector: 'bestvideo[vcodec^=avc1]+bestaudio[acodec^=mp4a]/bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best[ext=mp4]/best' },
+  { id: 'audio_mp3', label: 'Audio MP3', ext: 'mp3', isAudio: true, formatSelector: 'bestaudio/best' },
+  { id: 'audio_m4a', label: 'Audio M4A', ext: 'm4a', isAudio: true, formatSelector: 'bestaudio[ext=m4a]/bestaudio/best' },
+];
+
+let state = {
+  view: 'search',
+  libFilter: 'all',
+  settings: { defaultQuality: '720', autoStartup: false, downloadDir: '' },
+  pickerItem: null,
+  pickerFormat: DEFAULT_FORMATS[1],
+  pollTimer: null,
+};
+
+const $ = id => document.getElementById(id);
+
+function toast(msg) {
+  const el = $('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => el.classList.remove('show'), 2600);
+}
+
+function fmtDur(sec) {
+  sec = Math.max(0, Math.floor(sec || 0));
+  if (!sec) return '';
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+  return h > 0 ? `${h}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}` : `${m}:${String(s).padStart(2,'0')}`;
+}
+
+function fmtSize(b) {
+  if (!b) return '';
+  if (b < 1024*1024) return (b/1024).toFixed(0) + ' KB';
+  if (b < 1024*1024*1024) return (b/(1024*1024)).toFixed(1) + ' MB';
+  return (b/(1024*1024*1024)).toFixed(2) + ' GB';
+}
+
+function switchView(name) {
+  state.view = name;
+  document.querySelectorAll('.nav-btn').forEach(b => b.classList.toggle('active', b.dataset.view === name));
+  document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === 'view-' + name));
+  const isSearch = name === 'search';
+  $('searchBarWrap').style.display = isSearch ? 'flex' : 'none';
+  $('topPageTitle').style.display = isSearch ? 'none' : 'block';
+  $('topPageTitle').textContent = name[0].toUpperCase() + name.slice(1);
+  if (name === 'downloads') loadJobs();
+  if (name === 'library') loadLibrary();
+  if (name === 'settings') loadSettings();
+}
+
+document.querySelectorAll('.nav-btn').forEach(b => b.onclick = () => switchView(b.dataset.view));
+
+async function api(path, opts) {
+  const res = await fetch(path, opts);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+  return data;
+}
+
+async function runSearch() {
+  const q = $('searchInput').value.trim();
+  if (!q) return;
+  if (/^https?:\/\//i.test(q)) {
+    $('searchProgress').classList.add('show');
+    try {
+      const info = await api('/api/info?url=' + encodeURIComponent(q));
+      openPicker(info);
+    } catch (e) {
+      toast(e.message);
+    } finally {
+      $('searchProgress').classList.remove('show');
+    }
+    return;
+  }
+
+  $('searchProgress').classList.add('show');
+  $('searchEmpty').style.display = 'none';
+  $('searchGrid').innerHTML = '';
+  try {
+    const data = await api('/api/search?q=' + encodeURIComponent(q) + '&limit=18');
+    const results = data.results || [];
+    if (!results.length) {
+      $('searchEmpty').style.display = 'flex';
+      $('searchEmptyText').textContent = 'No results found';
+      return;
+    }
+    renderSearch(results);
+  } catch (e) {
+    $('searchEmpty').style.display = 'flex';
+    $('searchEmptyText').textContent = e.message;
+  } finally {
+    $('searchProgress').classList.remove('show');
+  }
+}
+
+function renderSearch(items) {
+  const grid = $('searchGrid');
+  grid.innerHTML = '';
+  items.forEach(item => {
+    const card = document.createElement('div');
+    card.className = 'film-card';
+    const dur = fmtDur(item.durationSec);
+    card.innerHTML = `
+      <div class="thumb-wrap">
+        <img src="${item.thumbnailUrl || ''}" loading="lazy" alt="" />
+        ${dur ? `<span class="dur-tag mono">${dur}</span>` : ''}
+      </div>
+      <div class="film-title"></div>
+      <div class="film-foot">
+        <span class="film-meta"></span>
+        <button class="btn-sm btn-outline btn-watch">Watch</button>
+        <button class="btn-sm btn-solid-sm btn-get">Get</button>
+      </div>
+    `;
+    card.querySelector('.film-title').textContent = item.title;
+    card.querySelector('.film-meta').textContent = item.uploader || '';
+    card.querySelector('.thumb-wrap').onclick = () => openPicker({ ...item, formats: DEFAULT_FORMATS });
+    card.querySelector('.btn-get').onclick = () => openPicker({ ...item, formats: DEFAULT_FORMATS });
+    card.querySelector('.btn-watch').onclick = () => watchOnline(item.url, item.title, false);
+    grid.appendChild(card);
+  });
+}
+
+function openPicker(info) {
+  state.pickerItem = info;
+  const formats = (info.formats && info.formats.length) ? info.formats : DEFAULT_FORMATS;
+  state.pickerFormat = formats.find(f => f.id === state.settings.defaultQuality) || formats[0];
+  $('fmtTitle').textContent = info.title || 'Download';
+  $('fmtMeta').textContent = [info.uploader, fmtDur(info.durationSec)].filter(Boolean).join(' · ');
+  const wrap = $('fmtChips');
+  wrap.innerHTML = '';
+  formats.forEach(f => {
+    const b = document.createElement('button');
+    b.className = 'chip' + (f.id === state.pickerFormat.id ? ' active' : '');
+    b.textContent = f.label;
+    b.onclick = () => {
+      state.pickerFormat = f;
+      wrap.querySelectorAll('.chip').forEach(c => c.classList.remove('active'));
+      b.classList.add('active');
+    };
+    wrap.appendChild(b);
+  });
+  $('formatBackdrop').classList.add('open');
+}
+
+$('fmtCancel').onclick = () => $('formatBackdrop').classList.remove('open');
+$('fmtWatch').onclick = () => {
+  if (!state.pickerItem) return;
+  const it = state.pickerItem, fmt = state.pickerFormat;
+  $('formatBackdrop').classList.remove('open');
+  watchOnline(it.url, it.title, fmt.isAudio);
+};
+$('fmtDownload').onclick = async () => {
+  if (!state.pickerItem) return;
+  const it = state.pickerItem, fmt = state.pickerFormat;
+  try {
+    await api('/api/downloads', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: it.url, title: it.title, thumbnailUrl: it.thumbnailUrl || '', format: fmt })
+    });
+    $('formatBackdrop').classList.remove('open');
+    switchView('downloads');
+  } catch (e) {
+    toast(e.message);
+  }
+};
+
+async function watchOnline(url, title, isAudio) {
+  toast('Loading stream…');
+  try {
+    const data = await api('/api/stream?url=' + encodeURIComponent(url) + '&audio=' + (isAudio ? '1' : '0'));
+    openPlayer(data.streamUrl, title || data.title);
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+async function loadJobs() {
+  try {
+    const data = await api('/api/downloads');
+    const jobs = data.jobs || [];
+    const active = jobs.filter(j => j.status === 'queued' || j.status === 'downloading' || j.status === 'merging').length;
+    $('navQueueCount').textContent = active > 0 ? active : '';
+    $('queueSummary').textContent = active > 0 ? `Queue · ${active} active` : 'Queue';
+    $('queueEmpty').style.display = jobs.length ? 'none' : 'flex';
+    const list = $('queueList');
+    list.innerHTML = '';
+    jobs.forEach(j => {
+      const row = document.createElement('div');
+      row.className = 'job-row';
+      const pct = Math.max(0, Math.min(100, j.progress || 0));
+      const fillCls = j.status === 'paused' ? 'paused' : j.status === 'completed' ? 'done' : j.status === 'failed' ? 'failed' : '';
+      const statusColor = j.status === 'paused' ? 'var(--warning)' : j.status === 'completed' ? 'var(--success)' : j.status === 'failed' ? 'var(--danger)' : 'var(--text)';
+      const statusLabel = j.status === 'completed' ? 'Saved' : j.status === 'merging' ? 'Saving' : j.status[0].toUpperCase() + j.status.slice(1);
+      const btns = [];
+      if (j.status === 'downloading' || j.status === 'queued') btns.push(`<button class="btn-sm btn-outline" data-act="pause">Pause</button>`);
+      if (j.status === 'paused') btns.push(`<button class="btn-sm btn-solid-sm" data-act="resume">Resume</button>`);
+      if (j.status === 'downloading' || j.status === 'queued' || j.status === 'paused' || j.status === 'merging') btns.push(`<button class="btn-sm btn-outline" data-act="cancel">Cancel</button>`);
+      if (j.status === 'failed' || j.status === 'cancelled') btns.push(`<button class="btn-sm btn-outline" data-act="retry">Retry</button>`);
+      if (j.status === 'completed' && j.outputName) btns.push(`<button class="btn-sm btn-solid-sm" data-play="${encodeURIComponent(j.outputName)}">Watch</button>`);
+      if (j.status === 'completed' && j.outputName) btns.push(`<button class="btn-sm btn-outline" data-reveal="${encodeURIComponent(j.outputName)}">Folder</button>`);
+      if (j.status === 'completed' || j.status === 'failed' || j.status === 'cancelled') btns.push(`<button class="btn-sm btn-outline" data-act="dismiss">Dismiss</button>`);
+      row.innerHTML = `
+        <div class="job-head">
+          ${j.thumbnailUrl ? `<img class="job-thumb" src="${j.thumbnailUrl}" alt="" />` : `<div class="job-thumb"></div>`}
+          <div class="job-info">
+            <div class="job-title"></div>
+            <div class="job-sub">
+              <span class="badge mono">${(j.format && j.format.ext || 'MP4').toUpperCase()}</span>
+              <span style="color:${statusColor};font-weight:500">${statusLabel}</span>
+              <span class="mono" style="margin-left:auto;color:${statusColor}">${pct > 0 || j.status === 'completed' ? pct.toFixed(pct < 10 && pct > 0 ? 1 : 0) + '%' : ''}</span>
+            </div>
+          </div>
+        </div>
+        <div class="track"><div class="track-fill ${fillCls}" style="width:${pct}%"></div></div>
+        <div class="job-foot">
+          <span class="mono" style="color:var(--success)">${j.speedText && j.status === 'downloading' ? j.speedText : ''}</span>
+          <span class="mono" style="color:var(--muted);flex:1">${j.status === 'failed' ? (j.error || 'Failed') : (j.etaText ? j.etaText + ' left' : (j.status === 'paused' ? 'Paused — click Resume to continue' : (j.outputName || (j.speedText && j.status !== 'downloading' ? j.speedText : ''))))}</span>
+          ${btns.join('')}
+        </div>
+      `;
+      row.querySelector('.job-title').textContent = j.title;
+      row.querySelectorAll('[data-act]').forEach(btn => {
+        btn.onclick = async () => {
+          await api('/api/downloads/action', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id: j.id, action: btn.dataset.act })
+          });
+          loadJobs();
+        };
+      });
+      const playBtn = row.querySelector('[data-play]');
+      if (playBtn) playBtn.onclick = () => {
+        const name = decodeURIComponent(playBtn.dataset.play);
+        openPlayer('/api/library/file?name=' + encodeURIComponent(name), name);
+      };
+      const revBtn = row.querySelector('[data-reveal]');
+      if (revBtn) revBtn.onclick = () => revealFile(decodeURIComponent(revBtn.dataset.reveal));
+      list.appendChild(row);
+    });
+  } catch {}
+}
+
+$('clearFinishedBtn').onclick = async () => {
+  await api('/api/downloads/action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'clear' }) });
+  loadJobs();
+};
+
+async function loadLibrary() {
+  try {
+    const data = await api('/api/library?filter=' + state.libFilter);
+    const items = data.items || [];
+    $('libEmpty').style.display = items.length ? 'none' : 'flex';
+    const list = $('libList');
+    list.innerHTML = '';
+    items.forEach(it => {
+      const row = document.createElement('div');
+      row.className = 'lib-row';
+      row.innerHTML = `
+        <div class="lib-icon">${it.isVideo ? '▶' : '♪'}</div>
+        <div class="lib-info">
+          <div class="lib-name"></div>
+          <div class="lib-meta mono">${it.ext} · ${fmtSize(it.sizeBytes)}</div>
+        </div>
+        <button class="btn-sm btn-outline btn-folder">Folder</button>
+        <button class="btn-sm btn-outline btn-del">Delete</button>
+      `;
+      row.querySelector('.lib-name').textContent = it.name;
+      row.querySelector('.lib-icon').onclick = () => openPlayer(it.streamUrl, it.name);
+      row.querySelector('.lib-info').onclick = () => openPlayer(it.streamUrl, it.name);
+      row.querySelector('.btn-folder').onclick = () => revealFile(it.name);
+      row.querySelector('.btn-del').onclick = async () => {
+        await api('/api/library/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: it.name }) });
+        loadLibrary();
+      };
+      list.appendChild(row);
+    });
+  } catch {}
+}
+
+$('libFilterChips').querySelectorAll('.chip').forEach(c => {
+  c.onclick = () => {
+    state.libFilter = c.dataset.filter;
+    $('libFilterChips').querySelectorAll('.chip').forEach(x => x.classList.toggle('active', x === c));
+    loadLibrary();
+  };
+});
+$('refreshLibBtn').onclick = loadLibrary;
+
+async function revealFile(name) {
+  try {
+    await api('/api/library/reveal', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: name || '' }) });
+  } catch (e) { toast(e.message); }
+}
+$('openFolderBtn').onclick = () => revealFile('');
+$('openFolderTop').onclick = () => revealFile('');
+
+async function loadSettings() {
+  try {
+    const s = await api('/api/settings');
+    state.settings = s;
+    $('startupToggle').checked = !!s.autoStartup;
+    $('downloadDirText').textContent = s.downloadDir || '';
+    $('defaultQualityChips').querySelectorAll('.chip').forEach(c => c.classList.toggle('active', c.dataset.q === s.defaultQuality));
+  } catch {}
+  loadHealth();
+}
+
+async function loadHealth() {
+  try {
+    const h = await api('/api/health');
+    const dot = $('engineDot');
+    dot.className = 'status-dot ' + (h.engineReady ? 'ready' : 'busy');
+    const verText = h.engineVersion ? `yt-dlp ${h.engineVersion}` : h.engineStatus;
+    $('engineLabel').textContent = h.engineReady ? (h.engineVersion ? `Ready · ${h.engineVersion}` : 'Engine ready') : h.engineStatus;
+    $('engineDetailText').textContent = verText;
+    $('aboutVersion').textContent = `KON Media Windows v${h.version}`;
+    if (h.downloadDir) $('downloadDirText').textContent = h.downloadDir;
+  } catch {}
+}
+
+$('defaultQualityChips').querySelectorAll('.chip').forEach(c => {
+  c.onclick = async () => {
+    const q = c.dataset.q;
+    const s = await api('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ defaultQuality: q }) });
+    state.settings = s;
+    $('defaultQualityChips').querySelectorAll('.chip').forEach(x => x.classList.toggle('active', x.dataset.q === s.defaultQuality));
+    toast('Default quality saved');
+  };
+});
+
+$('startupToggle').onchange = async () => {
+  const enable = $('startupToggle').checked;
+  try {
+    const s = await api('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ autoStartup: enable }) });
+    $('startupToggle').checked = !!s.autoStartup;
+    toast(s.autoStartup ? 'Added to Windows startup' : 'Removed from Windows startup');
+  } catch (e) {
+    $('startupToggle').checked = !enable;
+    toast(e.message);
+  }
+};
+
+$('updateEngineBtn').onclick = async () => {
+  $('updateEngineBtn').disabled = true;
+  $('engineDetailText').textContent = 'Updating…';
+  try {
+    const r = await api('/api/engine/update', { method: 'POST' });
+    $('engineDetailText').textContent = r.message || 'Updated';
+    toast(r.message || 'Engine updated');
+    loadHealth();
+  } catch (e) {
+    $('engineDetailText').textContent = e.message;
+    toast(e.message);
+  } finally {
+    $('updateEngineBtn').disabled = false;
+  }
+};
+
+function openPlayer(url, title) {
+  const v = $('videoEl');
+  $('playerTitle').textContent = title || 'Playing';
+  v.src = url;
+  v.playbackRate = parseFloat($('playerSpeed').value) || 1;
+  $('playerModal').classList.add('open');
+  v.play().catch(() => {});
+}
+function closePlayer() {
+  const v = $('videoEl');
+  v.pause();
+  v.removeAttribute('src');
+  v.load();
+  $('playerModal').classList.remove('open');
+}
+$('playerClose').onclick = closePlayer;
+$('playerSpeed').onchange = () => { $('videoEl').playbackRate = parseFloat($('playerSpeed').value) || 1; };
+$('playerLoop').onclick = () => {
+  const v = $('videoEl');
+  v.loop = !v.loop;
+  $('playerLoop').textContent = 'Loop: ' + (v.loop ? 'On' : 'Off');
+};
+$('playerPip').onclick = () => {
+  const v = $('videoEl');
+  if (document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {});
+  else if (v.requestPictureInPicture) v.requestPictureInPicture().catch(() => {});
+};
+
+window.addEventListener('keydown', e => {
+  if ($('playerModal').classList.contains('open')) {
+    const v = $('videoEl');
+    if (e.key === 'Escape') closePlayer();
+    else if (e.key === ' ') { e.preventDefault(); v.paused ? v.play() : v.pause(); }
+    else if (e.key === 'ArrowRight') v.currentTime = Math.min(v.duration || 0, v.currentTime + 10);
+    else if (e.key === 'ArrowLeft') v.currentTime = Math.max(0, v.currentTime - 10);
+    else if (e.key === 'f' || e.key === 'F') document.fullscreenElement ? document.exitFullscreen() : v.requestFullscreen?.();
+    else if (e.key === 'm' || e.key === 'M') v.muted = !v.muted;
+    return;
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    switchView('search');
+    $('searchInput').focus();
+  }
+});
+
+$('goBtn').onclick = runSearch;
+$('searchInput').addEventListener('keydown', e => { if (e.key === 'Enter') runSearch(); });
+$('pasteBtn').onclick = async () => {
+  try {
+    const text = await navigator.clipboard.readText();
+    if (text) { $('searchInput').value = text.trim(); runSearch(); }
+  } catch { toast('Clipboard unavailable'); }
+};
+
+loadHealth();
+loadSettings();
+loadJobs();
+setInterval(() => { loadJobs(); }, 600);
+setInterval(loadHealth, 8000);
+</script>
+</body>
+</html>
