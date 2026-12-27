@@ -22,12 +22,13 @@ import com.konmedia.app.engine.formatDuration
 import com.konmedia.app.engine.formatSize
 import java.util.Locale
 
-private val COLOR_PRIMARY = Color.parseColor("#FAFAFA")
-private val COLOR_ACCENT = Color.parseColor("#FF3B30")
-private val COLOR_SUCCESS = Color.parseColor("#22C55E")
-private val COLOR_DANGER = Color.parseColor("#EF4444")
-private val COLOR_MUTED = Color.parseColor("#A1A1AA")
-private val COLOR_STOPPED = Color.parseColor("#71717A")
+private val COLOR_PRIMARY = Color.parseColor("#F4F1EA")
+private val COLOR_ACCENT = Color.parseColor("#E04032")
+private val COLOR_SUCCESS = Color.parseColor("#5CB87A")
+private val COLOR_WARNING = Color.parseColor("#D99B38")
+private val COLOR_DANGER = Color.parseColor("#E05A4E")
+private val COLOR_MUTED = Color.parseColor("#A6A197")
+private val COLOR_STOPPED = Color.parseColor("#706C64")
 
 class SearchResultAdapter(
     private val onWatch: (SearchResult) -> Unit,
@@ -222,13 +223,12 @@ class DownloadJobAdapter(
             }
 
             DownloadStatus.PAUSED -> {
-                val amber = Color.parseColor("#F59E0B")
                 val waitingForWifi = job.speedText == MediaRepository.WIFI_WAIT_LABEL
                 b.tvJobStatus.text = if (waitingForWifi) MediaRepository.WIFI_WAIT_LABEL else "Paused"
-                b.tvJobStatus.setTextColor(amber)
+                b.tvJobStatus.setTextColor(COLOR_WARNING)
                 if (pctFloat >= 0.2f) {
                     b.tvJobPercent.text = "$pctInt%"
-                    b.tvJobPercent.setTextColor(amber)
+                    b.tvJobPercent.setTextColor(COLOR_WARNING)
                     b.tvJobPercent.visibility = View.VISIBLE
                 } else {
                     b.tvJobPercent.visibility = View.GONE
@@ -236,7 +236,7 @@ class DownloadJobAdapter(
                 b.tvJobSpeed.visibility = View.GONE
                 b.progressJob.isIndeterminate = false
                 b.progressJob.setProgressCompat(barValue, false)
-                b.progressJob.setIndicatorColor(amber)
+                b.progressJob.setIndicatorColor(COLOR_WARNING)
                 b.tvJobStats.text = if (waitingForWifi) "Connect to Wi-Fi to resume" else "Tap Resume to continue"
                 showActions(b, pause = false, resume = true, cancel = true, retry = false, watch = false, dismiss = false)
             }
@@ -276,13 +276,11 @@ class DownloadJobAdapter(
                     dismiss = true
                 )
                 if (canWatch && celebratedJobIds.add(job.id)) {
-                    b.btnJobWatch.scaleX = 0.82f
-                    b.btnJobWatch.scaleY = 0.82f
+                    b.btnJobWatch.alpha = 0f
                     b.btnJobWatch.animate()
-                        .scaleX(1f)
-                        .scaleY(1f)
-                        .setDuration(260L)
-                        .setInterpolator(android.view.animation.OvershootInterpolator(1.6f))
+                        .alpha(1f)
+                        .setDuration(180L)
+                        .setInterpolator(android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f))
                         .start()
                 }
             }

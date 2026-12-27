@@ -14,9 +14,8 @@
         android:paddingTop="12dp"
         android:paddingBottom="28dp">
 
-        <!-- Drag handle -->
         <View
-            android:layout_width="40dp"
+            android:layout_width="36dp"
             android:layout_height="4dp"
             android:layout_gravity="center_horizontal"
             android:layout_marginBottom="16dp"
@@ -27,206 +26,135 @@
             android:layout_height="wrap_content"
             android:fontFamily="sans-serif-medium"
             android:text="Settings"
-            android:textColor="#FAFAFA"
-            android:textSize="19sp" />
+            android:textColor="#F4F1EA"
+            android:textSize="20sp" />
 
-        <!-- Quality & Network Section -->
-        <LinearLayout
+        <View
             android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginTop="16dp"
+            android:background="#2D2B27" />
+
+        <!-- Default Quality -->
+        <TextView
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
-            android:background="@drawable/bg_kon_section"
-            android:orientation="vertical"
-            android:padding="14dp">
+            android:layout_marginBottom="8dp"
+            android:fontFamily="sans-serif-medium"
+            android:text="Default quality"
+            android:textColor="#A6A197"
+            android:textSize="13sp" />
 
-            <TextView
+        <com.google.android.material.chip.ChipGroup
+            android:id="@+id/cgDefaultQuality"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            app:chipSpacingHorizontal="8dp"
+            app:chipSpacingVertical="6dp"
+            app:selectionRequired="true"
+            app:singleSelection="true">
+
+            <com.google.android.material.chip.Chip
+                android:id="@+id/chipQ1080"
+                style="@style/Widget.Material3.Chip.Filter"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginBottom="8dp"
                 android:fontFamily="sans-serif-medium"
-                android:text="Default quality"
-                android:textColor="#A1A1AA"
-                android:textSize="12sp" />
+                android:text="1080p"
+                app:checkedIconVisible="false"
+                app:chipCornerRadius="8dp" />
 
-            <com.google.android.material.chip.ChipGroup
-                android:id="@+id/cgDefaultQuality"
-                android:layout_width="match_parent"
+            <com.google.android.material.chip.Chip
+                android:id="@+id/chipQ720"
+                style="@style/Widget.Material3.Chip.Filter"
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                app:chipSpacingHorizontal="8dp"
-                app:chipSpacingVertical="6dp"
-                app:selectionRequired="true"
-                app:singleSelection="true">
+                android:fontFamily="sans-serif-medium"
+                android:text="720p"
+                app:checkedIconVisible="false"
+                app:chipCornerRadius="8dp" />
 
-                <com.google.android.material.chip.Chip
-                    android:id="@+id/chipQ1080"
-                    style="@style/Widget.Material3.Chip.Filter"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:fontFamily="sans-serif-medium"
-                    android:text="1080p"
-                    app:checkedIconVisible="false" />
-
-                <com.google.android.material.chip.Chip
-                    android:id="@+id/chipQ720"
-                    style="@style/Widget.Material3.Chip.Filter"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:fontFamily="sans-serif-medium"
-                    android:text="720p"
-                    app:checkedIconVisible="false" />
-
-                <com.google.android.material.chip.Chip
-                    android:id="@+id/chipQ480"
-                    style="@style/Widget.Material3.Chip.Filter"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:fontFamily="sans-serif-medium"
-                    android:text="480p"
-                    app:checkedIconVisible="false" />
-
-                <com.google.android.material.chip.Chip
-                    android:id="@+id/chipQBest"
-                    style="@style/Widget.Material3.Chip.Filter"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:fontFamily="sans-serif-medium"
-                    android:text="Best"
-                    app:checkedIconVisible="false" />
-
-                <com.google.android.material.chip.Chip
-                    android:id="@+id/chipQMp3"
-                    style="@style/Widget.Material3.Chip.Filter"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:fontFamily="sans-serif-medium"
-                    android:text="MP3"
-                    app:checkedIconVisible="false" />
-
-                <com.google.android.material.chip.Chip
-                    android:id="@+id/chipQM4a"
-                    style="@style/Widget.Material3.Chip.Filter"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:fontFamily="sans-serif-medium"
-                    android:text="M4A"
-                    app:checkedIconVisible="false" />
-            </com.google.android.material.chip.ChipGroup>
-
-            <View
-                android:layout_width="match_parent"
-                android:layout_height="1dp"
-                android:layout_marginVertical="12dp"
-                android:background="#22222C" />
-
-            <LinearLayout
-                android:layout_width="match_parent"
+            <com.google.android.material.chip.Chip
+                android:id="@+id/chipQ480"
+                style="@style/Widget.Material3.Chip.Filter"
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
+                android:fontFamily="sans-serif-medium"
+                android:text="480p"
+                app:checkedIconVisible="false"
+                app:chipCornerRadius="8dp" />
 
-                <TextView
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:fontFamily="sans-serif"
-                    android:text="Wi-Fi only"
-                    android:textColor="#FAFAFA"
-                    android:textSize="14.5sp" />
+            <com.google.android.material.chip.Chip
+                android:id="@+id/chipQBest"
+                style="@style/Widget.Material3.Chip.Filter"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="sans-serif-medium"
+                android:text="Best"
+                app:checkedIconVisible="false"
+                app:chipCornerRadius="8dp" />
 
-                <com.google.android.material.materialswitch.MaterialSwitch
-                    android:id="@+id/switchWifiOnly"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content" />
-            </LinearLayout>
+            <com.google.android.material.chip.Chip
+                android:id="@+id/chipQMp3"
+                style="@style/Widget.Material3.Chip.Filter"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="sans-serif-medium"
+                android:text="MP3"
+                app:checkedIconVisible="false"
+                app:chipCornerRadius="8dp" />
+
+            <com.google.android.material.chip.Chip
+                android:id="@+id/chipQM4a"
+                style="@style/Widget.Material3.Chip.Filter"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="sans-serif-medium"
+                android:text="M4A"
+                app:checkedIconVisible="false"
+                app:chipCornerRadius="8dp" />
+        </com.google.android.material.chip.ChipGroup>
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginTop="16dp"
+            android:background="#2D2B27" />
+
+        <!-- Wi-Fi Only -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:fontFamily="sans-serif"
+                android:text="Wi-Fi only"
+                android:textColor="#F4F1EA"
+                android:textSize="15sp" />
+
+            <com.google.android.material.materialswitch.MaterialSwitch
+                android:id="@+id/switchWifiOnly"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content" />
         </LinearLayout>
 
-        <!-- Updates Section -->
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="#2D2B27" />
+
+        <!-- App Update Row -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:background="@drawable/bg_kon_section"
             android:orientation="vertical"
-            android:padding="14dp">
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="vertical">
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal">
-
-                    <LinearLayout
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginEnd="12dp"
-                        android:layout_weight="1"
-                        android:orientation="vertical">
-
-                        <TextView
-                            android:id="@+id/tvAppUpdateStatus"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:ellipsize="end"
-                            android:fontFamily="sans-serif-medium"
-                            android:fontFeatureSettings="tnum"
-                            android:maxLines="1"
-                            android:text="App"
-                            android:textColor="#FAFAFA"
-                            android:textSize="14sp" />
-
-                        <TextView
-                            android:id="@+id/tvAppUpdateMeta"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="2dp"
-                            android:ellipsize="end"
-                            android:fontFamily="sans-serif"
-                            android:fontFeatureSettings="tnum"
-                            android:maxLines="2"
-                            android:textColor="#787886"
-                            android:textSize="12sp"
-                            android:visibility="gone" />
-                    </LinearLayout>
-
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnUpdateApp"
-                        style="@style/Widget.Material3.Button"
-                        android:layout_width="wrap_content"
-                        android:layout_height="36dp"
-                        android:fontFamily="sans-serif-medium"
-                        android:insetTop="0dp"
-                        android:insetBottom="0dp"
-                        android:text="Check"
-                        android:textAllCaps="false"
-                        android:textColor="#050507"
-                        android:textSize="12.5sp"
-                        app:backgroundTint="#FAFAFA"
-                        app:cornerRadius="18dp" />
-                </LinearLayout>
-
-                <com.google.android.material.progressindicator.LinearProgressIndicator
-                    android:id="@+id/pbAppUpdate"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp"
-                    android:max="100"
-                    android:visibility="gone"
-                    app:indicatorColor="#FF3B30"
-                    app:trackColor="#23232E"
-                    app:trackCornerRadius="2dp"
-                    app:trackThickness="3dp" />
-            </LinearLayout>
-
-            <View
-                android:layout_width="match_parent"
-                android:layout_height="1dp"
-                android:layout_marginVertical="12dp"
-                android:background="#22222C" />
+            android:paddingVertical="12dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -234,58 +162,133 @@
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
 
-                <TextView
-                    android:id="@+id/tvUpdateStatus"
+                <LinearLayout
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
+                    android:layout_marginEnd="12dp"
                     android:layout_weight="1"
-                    android:ellipsize="end"
-                    android:fontFamily="sans-serif"
-                    android:fontFeatureSettings="tnum"
-                    android:maxLines="1"
-                    android:text="Engine"
-                    android:textColor="#A1A1AA"
-                    android:textSize="13.5sp" />
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/tvAppUpdateStatus"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:fontFamily="sans-serif-medium"
+                        android:fontFeatureSettings="tnum"
+                        android:maxLines="1"
+                        android:text="App"
+                        android:textColor="#F4F1EA"
+                        android:textSize="14sp" />
+
+                    <TextView
+                        android:id="@+id/tvAppUpdateMeta"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:ellipsize="end"
+                        android:fontFamily="monospace"
+                        android:fontFeatureSettings="tnum"
+                        android:maxLines="2"
+                        android:textColor="#706C64"
+                        android:textSize="12sp"
+                        android:visibility="gone" />
+                </LinearLayout>
 
                 <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnUpdateEngine"
-                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:id="@+id/btnUpdateApp"
+                    style="@style/Widget.Material3.Button"
                     android:layout_width="wrap_content"
-                    android:layout_height="34dp"
+                    android:layout_height="36dp"
                     android:fontFamily="sans-serif-medium"
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
-                    android:text="Update"
+                    android:text="Check"
                     android:textAllCaps="false"
-                    android:textColor="#E4E4E7"
-                    android:textSize="12.5sp"
-                    app:cornerRadius="17dp"
-                    app:strokeColor="#2D2D3A"
-                    app:strokeWidth="1dp" />
+                    android:textColor="#111110"
+                    android:textSize="12sp"
+                    app:backgroundTint="#F4F1EA"
+                    app:cornerRadius="8dp" />
             </LinearLayout>
+
+            <com.google.android.material.progressindicator.LinearProgressIndicator
+                android:id="@+id/pbAppUpdate"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:max="100"
+                android:visibility="gone"
+                app:indicatorColor="#E04032"
+                app:trackColor="#2D2B27"
+                app:trackCornerRadius="2dp"
+                app:trackThickness="3dp" />
         </LinearLayout>
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="#2D2B27" />
+
+        <!-- Engine Update Row -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/tvUpdateStatus"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:fontFamily="monospace"
+                android:fontFeatureSettings="tnum"
+                android:maxLines="1"
+                android:text="Engine"
+                android:textColor="#A6A197"
+                android:textSize="13sp" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnUpdateEngine"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:fontFamily="sans-serif-medium"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:text="Update"
+                android:textAllCaps="false"
+                android:textColor="#F4F1EA"
+                android:textSize="12sp"
+                app:cornerRadius="8dp"
+                app:strokeColor="#2D2B27"
+                app:strokeWidth="1dp" />
+        </LinearLayout>
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="#2D2B27" />
 
         <!-- About PK Intelligence Row -->
         <LinearLayout
             android:id="@+id/rowAboutApp"
             android:layout_width="match_parent"
-            android:layout_height="60dp"
-            android:layout_marginTop="12dp"
-            android:background="@drawable/bg_kon_pk_card"
+            android:layout_height="64dp"
+            android:background="?attr/selectableItemBackground"
             android:clickable="true"
             android:focusable="true"
             android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingHorizontal="14dp"
-            android:stateListAnimator="@animator/kon_press_scale">
+            android:orientation="horizontal">
 
             <com.google.android.material.card.MaterialCardView
-                android:layout_width="34dp"
-                android:layout_height="34dp"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
                 app:cardBackgroundColor="#000000"
-                app:cardCornerRadius="9dp"
+                app:cardCornerRadius="6dp"
                 app:cardElevation="0dp"
-                app:strokeColor="#2A2A35"
+                app:strokeColor="#2D2B27"
                 app:strokeWidth="1dp">
 
                 <ImageView
@@ -308,7 +311,7 @@
                     android:layout_height="wrap_content"
                     android:fontFamily="sans-serif-medium"
                     android:text="About KON Media"
-                    android:textColor="#FAFAFA"
+                    android:textColor="#F4F1EA"
                     android:textSize="14sp" />
 
                 <TextView
@@ -318,7 +321,7 @@
                     android:fontFamily="sans-serif"
                     android:fontFeatureSettings="tnum"
                     android:text="Made by PK Intelligence"
-                    android:textColor="#8E8E9B"
+                    android:textColor="#706C64"
                     android:textSize="12sp" />
             </LinearLayout>
 
@@ -326,7 +329,8 @@
                 android:layout_width="18dp"
                 android:layout_height="18dp"
                 android:contentDescription="@null"
-                android:src="@drawable/ic_kon_chevron_right" />
+                android:src="@drawable/ic_kon_chevron_right"
+                app:tint="#706C64" />
         </LinearLayout>
     </LinearLayout>
 </androidx.core.widget.NestedScrollView>

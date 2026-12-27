@@ -1,12 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="kon_bg">#050507</color>
-    <color name="kon_surface">#0E0E12</color>
-    <color name="kon_surface_alt">#17171E</color>
-    <color name="kon_primary">#FAFAFA</color>
-    <color name="kon_on_primary">#050507</color>
-    <color name="kon_accent">#FF3B30</color>
-    <color name="kon_danger">#EF4444</color>
-    <color name="kon_text">#FAFAFA</color>
-    <color name="kon_muted">#A1A1AA</color>
+    <color name="kon_bg">#111110</color>
+    <color name="kon_bar">#141311</color>
+    <color name="kon_surface">#191816</color>
+    <color name="kon_surface_alt">#22211E</color>
+    <color name="kon_border">#2D2B27</color>
+    <color name="kon_primary">#F4F1EA</color>
+    <color name="kon_on_primary">#111110</color>
+    <color name="kon_accent">#E04032</color>
+    <color name="kon_success">#5CB87A</color>
+    <color name="kon_warning">#D99B38</color>
+    <color name="kon_danger">#E05A4E</color>
+    <color name="kon_text">#F4F1EA</color>
+    <color name="kon_muted">#A6A197</color>
+    <color name="kon_subtle">#706C64</color>
 </resources>

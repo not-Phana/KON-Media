@@ -14,7 +14,7 @@
         <item name="colorOnSurfaceVariant">@color/kon_muted</item>
         <item name="android:windowBackground">@color/kon_bg</item>
         <item name="android:statusBarColor">@color/kon_bg</item>
-        <item name="android:navigationBarColor">@color/kon_bg</item>
+        <item name="android:navigationBarColor">@color/kon_bar</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowLightNavigationBar">false</item>
     </style>
@@ -28,8 +28,24 @@
     </style>
 
     <style name="Kon.BottomNav.ActiveIndicator" parent="Widget.Material3.BottomNavigationView.ActiveIndicator">
-        <item name="android:color">#29FF3B30</item>
-        <item name="android:width">52dp</item>
-        <item name="android:height">30dp</item>
+        <item name="android:color">#1FE04032</item>
+        <item name="android:width">48dp</item>
+        <item name="android:height">28dp</item>
+        <item name="shapeAppearance">@style/Kon.Shape.NavIndicator</item>
+    </style>
+
+    <style name="Kon.Shape.NavIndicator" parent="">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">6dp</item>
+    </style>
+
+    <style name="Kon.Shape.Thumb" parent="">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">8dp</item>
+    </style>
+
+    <style name="Kon.Shape.ThumbSmall" parent="">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">6dp</item>
     </style>
 </resources>

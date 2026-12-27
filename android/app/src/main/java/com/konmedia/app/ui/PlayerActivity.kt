@@ -563,7 +563,7 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun updateLoopIcon() {
-        val color = if (isLooping) Color.parseColor("#FF3B30") else Color.parseColor("#A1A1AA")
+        val color = if (isLooping) Color.parseColor("#E04032") else Color.parseColor("#A6A197")
         binding.btnLoop.imageTintList = ColorStateList.valueOf(color)
     }
 

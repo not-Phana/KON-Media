@@ -1,24 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:id="@android:id/background" android:height="4dp" android:gravity="center_vertical">
+    <item android:id="@android:id/background" android:height="3dp" android:gravity="center_vertical">
         <shape android:shape="rectangle">
             <corners android:radius="2dp" />
-            <solid android:color="#40FFFFFF" />
+            <solid android:color="#40F4F1EA" />
         </shape>
     </item>
-    <item android:id="@android:id/secondaryProgress" android:height="4dp" android:gravity="center_vertical">
+    <item android:id="@android:id/secondaryProgress" android:height="3dp" android:gravity="center_vertical">
         <clip>
             <shape android:shape="rectangle">
                 <corners android:radius="2dp" />
-                <solid android:color="#80FFFFFF" />
+                <solid android:color="#73F4F1EA" />
             </shape>
         </clip>
     </item>
-    <item android:id="@android:id/progress" android:height="4dp" android:gravity="center_vertical">
+    <item android:id="@android:id/progress" android:height="3dp" android:gravity="center_vertical">
         <clip>
             <shape android:shape="rectangle">
                 <corners android:radius="2dp" />
-                <solid android:color="#FF3B30" />
+                <solid android:color="#E04032" />
             </shape>
         </clip>
     </item>

@@ -69,19 +69,18 @@ class MainActivity : AppCompatActivity() {
     private var appUpdateProgressPct: Int = 0
     private var appUpdateStatusLine: String? = null
     private var activeSettingsBinding: SheetSettingsBinding? = null
-    private var emptyFloatAnimator: android.animation.ObjectAnimator? = null
-    private var updatePulseAnimator: android.animation.AnimatorSet? = null
     private var currentTab: Tab? = null
 
-    private val colorPrimary = Color.parseColor("#FAFAFA")
-    private val colorOnPrimary = Color.parseColor("#050507")
-    private val colorSurfaceAlt = Color.parseColor("#17171E")
-    private val colorBorder = Color.parseColor("#262630")
-    private val colorText = Color.parseColor("#FAFAFA")
-    private val colorMuted = Color.parseColor("#A1A1AA")
-    private val colorSubtle = Color.parseColor("#71717A")
-    private val colorDanger = Color.parseColor("#EF4444")
-    private val colorAccent = Color.parseColor("#FF3B30")
+    private val colorPrimary = Color.parseColor("#F4F1EA")
+    private val colorOnPrimary = Color.parseColor("#111110")
+    private val colorSurfaceAlt = Color.parseColor("#22211E")
+    private val colorBorder = Color.parseColor("#2D2B27")
+    private val colorText = Color.parseColor("#F4F1EA")
+    private val colorMuted = Color.parseColor("#A6A197")
+    private val colorSubtle = Color.parseColor("#706C64")
+    private val colorSuccess = Color.parseColor("#5CB87A")
+    private val colorDanger = Color.parseColor("#E05A4E")
+    private val colorAccent = Color.parseColor("#E04032")
 
     private val notificationPermLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -135,7 +134,7 @@ class MainActivity : AppCompatActivity() {
             binding.btnClearInput,
             binding.btnClearFinished,
             binding.btnRefreshLibrary,
-            downScale = 0.93f
+            downScale = 0.96f
         )
 
         checkForAppUpdateSilently()
@@ -143,7 +142,6 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        startAmbientAnimations()
         if (pendingInstallAfterSettings) {
             val apk = downloadedUpdateApk
             val canInstall = Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
@@ -158,40 +156,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    override fun onPause() {
-        stopAmbientAnimations()
-        super.onPause()
-    }
-
-    private fun startAmbientAnimations() {
-        if (binding.emptySearch.visibility == View.VISIBLE) {
-            if (emptyFloatAnimator == null) {
-                emptyFloatAnimator = KonMotion.createFloatAnimator(binding.emptyLogoBox)
-            }
-            if (emptyFloatAnimator?.isRunning != true) emptyFloatAnimator?.start()
-        }
-        syncUpdateDotPulse()
-    }
-
-    private fun stopAmbientAnimations() {
-        emptyFloatAnimator?.cancel()
-        updatePulseAnimator?.cancel()
-    }
-
-    private fun syncUpdateDotPulse() {
-        if (binding.viewUpdateDot.visibility == View.VISIBLE) {
-            if (updatePulseAnimator == null) {
-                updatePulseAnimator = KonMotion.createPulseAnimator(binding.viewUpdateDot)
-            }
-            if (updatePulseAnimator?.isRunning != true) updatePulseAnimator?.start()
-        } else {
-            updatePulseAnimator?.cancel()
-            binding.viewUpdateDot.scaleX = 1f
-            binding.viewUpdateDot.scaleY = 1f
-            binding.viewUpdateDot.alpha = 1f
-        }
-    }
-
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -201,7 +165,7 @@ class MainActivity : AppCompatActivity() {
     private fun setupStyleStateLists() {
         val navIconColors = ColorStateList(
             arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-            intArrayOf(colorAccent, colorSubtle)
+            intArrayOf(colorPrimary, colorSubtle)
         )
         val navTextColors = ColorStateList(
             arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
@@ -209,7 +173,7 @@ class MainActivity : AppCompatActivity() {
         )
         binding.bottomNav.itemIconTintList = navIconColors
         binding.bottomNav.itemTextColor = navTextColors
-        binding.bottomNav.itemRippleColor = ColorStateList.valueOf(Color.parseColor("#1AFF3B30"))
+        binding.bottomNav.itemRippleColor = ColorStateList.valueOf(Color.parseColor("#1FE04032"))
 
         listOf(
             binding.chipFilterAll,
@@ -235,7 +199,7 @@ class MainActivity : AppCompatActivity() {
         )
         chip.chipStrokeWidth = resources.displayMetrics.density * 1f
         chip.shapeAppearanceModel = chip.shapeAppearanceModel.toBuilder()
-            .setAllCornerSizes(resources.displayMetrics.density * 20f)
+            .setAllCornerSizes(resources.displayMetrics.density * 8f)
             .build()
         chip.isCheckedIconVisible = false
     }
@@ -791,7 +755,7 @@ class MainActivity : AppCompatActivity() {
                 try {
                     val status = MediaRepository.updateEngine(this@MainActivity)
                     sheetBinding.tvUpdateStatus.text = status
-                    sheetBinding.tvUpdateStatus.setTextColor(Color.parseColor("#22C55E"))
+                    sheetBinding.tvUpdateStatus.setTextColor(colorSuccess)
                 } catch (t: Throwable) {
                     sheetBinding.tvUpdateStatus.text = MediaRepository.friendlyError(t)
                     sheetBinding.tvUpdateStatus.setTextColor(colorDanger)
@@ -811,7 +775,7 @@ class MainActivity : AppCompatActivity() {
         KonMotion.attachPressBounce(
             sheetBinding.btnUpdateApp,
             sheetBinding.btnUpdateEngine,
-            downScale = 0.93f
+            downScale = 0.96f
         )
         dialog.show()
         KonMotion.animateSheetIn(sheetBinding.root)
@@ -832,7 +796,6 @@ class MainActivity : AppCompatActivity() {
                     binding.viewUpdateDot.visibility = View.GONE
                     appUpdateStatusLine = "Up to date · v${info.currentVersionName}"
                 }
-                syncUpdateDotPulse()
                 refreshSettingsAppUpdateUi()
             }
         }
@@ -973,8 +936,8 @@ class MainActivity : AppCompatActivity() {
 
         val metaColor = when {
             isError -> colorDanger
-            update?.isUpdateAvailable == true && !isAppUpdateBusy -> Color.parseColor("#22C55E")
-            appUpdateStatusLine?.startsWith("Up to date") == true -> Color.parseColor("#22C55E")
+            update?.isUpdateAvailable == true && !isAppUpdateBusy -> colorSuccess
+            appUpdateStatusLine?.startsWith("Up to date") == true -> colorSuccess
             else -> colorSubtle
         }
         sb.tvAppUpdateMeta.setTextColor(metaColor)
