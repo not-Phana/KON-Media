@@ -162,10 +162,11 @@ type MediaEngine struct {
 	ytdlpReady    bool
 	ffmpegReady   bool
 	ffmpegStatus  string
-	ffmpegPct     int
-	ffmpegBusy    bool
-	updateMu      sync.Mutex
-	ffmpegMu      sync.Mutex
+	ffmpegPct      int
+	ffmpegBusy     bool
+	lastAutoUpdate time.Time
+	updateMu       sync.Mutex
+	ffmpegMu       sync.Mutex
 
 	searchCacheMu sync.Mutex
 	searchCache   map[string]cachedSearch
@@ -1399,7 +1400,18 @@ func (e *MediaEngine) runJob(ctx context.Context, live *DownloadJob, snap Downlo
 	if ext == "" {
 		ext = snap.Format.Ext
 	}
-	safeName := sanitizeFilename(snap.Title, ext)
+	e.mu.RLock()
+	finalTitle := live.Title
+	e.mu.RUnlock()
+	if strings.TrimSpace(finalTitle) == "" || strings.HasPrefix(strings.ToLower(strings.TrimSpace(finalTitle)), "http") {
+		base := strings.TrimSuffix(filepath.Base(outFile), filepath.Ext(outFile))
+		if strings.TrimSpace(base) != "" {
+			finalTitle = base
+		} else {
+			finalTitle = snap.Title
+		}
+	}
+	safeName := sanitizeFilename(finalTitle, ext)
 	dest := uniquePath(dlDir, safeName)
 
 	if err := moveFile(outFile, dest); err != nil {
@@ -1539,6 +1551,198 @@ func (e *MediaEngine) downloadDirect(ctx context.Context, live *DownloadJob, sna
 	return finalPath, nil
 }
 
+type ytdlpAttempt struct {
+	label         string
+	format        string
+	concurrent    int
+	embedThumb    bool
+	embedSubs     bool
+	mergeMP4      bool
+	geoBypass     bool
+	forceIPv4     bool
+	extractorArgs []string
+	cleanPart     bool
+	updateFirst   bool
+}
+
+func isYouTubeURL(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	return host == "youtu.be" || strings.HasSuffix(host, "youtube.com") || strings.HasSuffix(host, "youtube-nocookie.com")
+}
+
+func isYtdlpUpdateWorthyError(errMsg string) bool {
+	low := strings.ToLower(errMsg)
+	for _, kw := range []string{
+		"403", "forbidden", "sabr", "nsig", "signature",
+		"unable to extract", "player response", "failed to extract",
+		"requested format is not available", "no video formats",
+		"sign in", "bot", "416", "range not satisfiable",
+	} {
+		if strings.Contains(low, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+func friendlyDownloadError(raw string) string {
+	msg := strings.TrimSpace(raw)
+	if msg == "" {
+		return "Download failed"
+	}
+	low := strings.ToLower(msg)
+	switch {
+	case strings.Contains(low, "sign in to confirm") || strings.Contains(low, "not a bot"):
+		return "YouTube blocked this request (bot check / sign-in required)"
+	case strings.Contains(low, "private video"):
+		return "Video is private"
+	case strings.Contains(low, "video unavailable") || strings.Contains(low, "has been removed"):
+		return "Video unavailable or removed"
+	case strings.Contains(low, "members-only") || strings.Contains(low, "join this channel"):
+		return "Members-only video"
+	case strings.Contains(low, "age-restricted") || strings.Contains(low, "confirm your age"):
+		return "Age-restricted video (sign-in required)"
+	case strings.Contains(low, "ffmpeg") && strings.Contains(low, "not installed"):
+		return "FFmpeg needed for this format (install in Settings)"
+	case strings.Contains(low, "403") || strings.Contains(low, "forbidden"):
+		return "Access denied (HTTP 403) — update yt-dlp in Settings"
+	case strings.Contains(low, "429") || strings.Contains(low, "too many requests"):
+		return "Rate limited (HTTP 429) — wait a moment and retry"
+	case strings.Contains(low, "timed out") || strings.Contains(low, "connection reset"):
+		return "Connection dropped — click Retry"
+	}
+	if len(msg) > 120 {
+		return msg[:117] + "…"
+	}
+	return msg
+}
+
+func titleFromYtdlpLine(line string) string {
+	const dlPrefix = "[download] Destination:"
+	const mergePrefix = `[Merger] Merging formats into "`
+	const extPrefix = "[ExtractAudio] Destination:"
+	var path string
+	switch {
+	case strings.HasPrefix(line, dlPrefix):
+		path = strings.TrimSpace(strings.TrimPrefix(line, dlPrefix))
+	case strings.HasPrefix(line, extPrefix):
+		path = strings.TrimSpace(strings.TrimPrefix(line, extPrefix))
+	case strings.HasPrefix(line, mergePrefix):
+		rest := strings.TrimPrefix(line, mergePrefix)
+		path = strings.TrimSuffix(strings.TrimSpace(rest), `"`)
+	default:
+		return ""
+	}
+	if path == "" {
+		return ""
+	}
+	norm := strings.ReplaceAll(path, `\`, "/")
+	base := strings.TrimSuffix(filepath.Base(norm), filepath.Ext(norm))
+	// Strip trailing format tags like ".f137" or " [uHBhY4olGsQ]"
+	if idx := strings.LastIndex(base, ".f"); idx > 0 && idx >= len(base)-6 {
+		base = base[:idx]
+	}
+	if idx := strings.LastIndex(base, " ["); idx > 0 && strings.HasSuffix(base, "]") {
+		base = strings.TrimSpace(base[:idx])
+	}
+	return strings.TrimSpace(base)
+}
+
+func buildDownloadAttempts(snap DownloadJob, hasFF, isYT bool) []ytdlpAttempt {
+	primaryFmt := snap.Format.FormatSelector
+	if !hasFF {
+		if snap.Format.IsAudio {
+			primaryFmt = "bestaudio[ext=m4a]/bestaudio/best[ext=mp4]/best"
+		} else {
+			primaryFmt = "best[ext=mp4]/best"
+		}
+	}
+
+	fbFmt := "best[ext=mp4]/bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best"
+	if snap.Format.IsAudio {
+		fbFmt = "bestaudio[ext=m4a]/bestaudio/best"
+	} else if !hasFF {
+		fbFmt = "best[ext=mp4]/best"
+	}
+
+	compatFmt := "best[ext=mp4]/bestvideo+bestaudio/best"
+	if snap.Format.IsAudio {
+		compatFmt = "bestaudio/best"
+	} else if !hasFF {
+		compatFmt = "best"
+	}
+
+	var ytArgs2, ytArgs3 []string
+	if isYT {
+		ytArgs2 = []string{"--extractor-args", "youtube:player_client=android_vr,ios,mweb,tv,web"}
+		ytArgs3 = []string{"--extractor-args", "youtube:player_client=android,tv_embedded,web_embedded,web"}
+	}
+
+	return []ytdlpAttempt{
+		{
+			label:      "primary",
+			format:     primaryFmt,
+			concurrent: 4,
+			embedThumb: snap.EmbedThumb && hasFF,
+			embedSubs:  snap.EmbedSubs && !snap.Format.IsAudio && hasFF,
+			mergeMP4:   !snap.Format.IsAudio && hasFF,
+		},
+		{
+			label:         "fallback-client",
+			format:        fbFmt,
+			concurrent:    1,
+			embedThumb:    false,
+			embedSubs:     false,
+			mergeMP4:      !snap.Format.IsAudio && hasFF,
+			extractorArgs: ytArgs2,
+			cleanPart:     true,
+		},
+		{
+			label:         "universal-compat",
+			format:        compatFmt,
+			concurrent:    1,
+			embedThumb:    false,
+			embedSubs:     false,
+			mergeMP4:      false,
+			geoBypass:     true,
+			forceIPv4:     true,
+			extractorArgs: ytArgs3,
+			cleanPart:     true,
+			updateFirst:   true,
+		},
+	}
+}
+
+func (e *MediaEngine) maybeAutoUpdateEngine(live *DownloadJob, h *activeHandle) bool {
+	e.mu.Lock()
+	if h.paused || h.killed || (!e.lastAutoUpdate.IsZero() && time.Since(e.lastAutoUpdate) < 10*time.Minute) {
+		e.mu.Unlock()
+		return false
+	}
+	e.lastAutoUpdate = time.Now()
+	live.SpeedText = "Updating yt-dlp…"
+	live.SpeedBPS = 0
+	live.EtaText = ""
+	e.mu.Unlock()
+
+	_, err := e.UpdateEngine()
+	return err == nil
+}
+
+func clearTempFiles(dir string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, ent := range entries {
+		_ = os.RemoveAll(filepath.Join(dir, ent.Name()))
+	}
+}
+
 func (e *MediaEngine) downloadYtdlp(ctx context.Context, live *DownloadJob, snap DownloadJob, tmpDir string, h *activeHandle) (string, error) {
 	bin := e.ytdlpPath()
 	if bin == "" {
@@ -1548,29 +1752,101 @@ func (e *MediaEngine) downloadYtdlp(ctx context.Context, live *DownloadJob, snap
 		bin = e.ytdlpPath()
 	}
 
+	ff := e.ffmpegDir()
+	attempts := buildDownloadAttempts(snap, ff != "", isYouTubeURL(snap.URL))
+	var lastErr string
+
+	for idx, att := range attempts {
+		e.mu.RLock()
+		aborted := h.paused || h.killed || ctx.Err() != nil
+		e.mu.RUnlock()
+		if aborted {
+			return "", ctx.Err()
+		}
+
+		if idx > 0 {
+			if att.updateFirst && isYtdlpUpdateWorthyError(lastErr) {
+				if e.maybeAutoUpdateEngine(live, h) {
+					if updatedBin := e.ytdlpPath(); updatedBin != "" {
+						bin = updatedBin
+					}
+				}
+			}
+			e.mu.Lock()
+			if h.paused || h.killed {
+				e.mu.Unlock()
+				return "", ctx.Err()
+			}
+			live.Status = StatusDownloading
+			live.Progress = 0
+			live.SpeedBPS = 0
+			live.EtaText = ""
+			live.SpeedText = fmt.Sprintf("Retrying (%d/%d)…", idx+1, len(attempts))
+			e.mu.Unlock()
+
+			if att.cleanPart {
+				clearTempFiles(tmpDir)
+			}
+		}
+
+		outFile, errMsg, waitErr := e.runYtdlpAttempt(ctx, bin, ff, live, snap, tmpDir, h, att)
+		if waitErr == nil && outFile != "" {
+			return outFile, nil
+		}
+		if h.paused || h.killed || ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		if errMsg != "" {
+			lastErr = errMsg
+		} else if waitErr != nil {
+			lastErr = waitErr.Error()
+		}
+	}
+
+	return "", errors.New(friendlyDownloadError(lastErr))
+}
+
+func (e *MediaEngine) runYtdlpAttempt(ctx context.Context, bin, ff string, live *DownloadJob, snap DownloadJob, tmpDir string, h *activeHandle, att ytdlpAttempt) (string, string, error) {
 	args := []string{
-		"-o", filepath.Join(tmpDir, "%(title).100s [%(id)s].%(ext)s"),
-		"-f", snap.Format.FormatSelector,
+		"-o", filepath.Join(tmpDir, "%(title).80s [%(id)s].%(ext)s"),
+		"-f", att.format,
 		"--continue",
 		"--no-playlist",
 		"--no-mtime",
 		"--newline",
 		"--progress",
-		"--concurrent-fragments", "8",
+		"--windows-filenames",
+		"--trim-filenames", "100",
+		"--retries", "10",
+		"--fragment-retries", "10",
+		"--file-access-retries", "5",
+		"--retry-sleep", "exp=1:15",
+		"--socket-timeout", "30",
+		"--concurrent-fragments", strconv.Itoa(att.concurrent),
 	}
-	ff := e.ffmpegDir()
+	if att.geoBypass {
+		args = append(args, "--geo-bypass")
+	}
+	if att.forceIPv4 {
+		args = append(args, "--force-ipv4")
+	}
+	if len(att.extractorArgs) > 0 {
+		args = append(args, att.extractorArgs...)
+	}
 	if ff != "" {
 		args = append(args, "--ffmpeg-location", ff)
 	}
 	if snap.Format.IsAudio {
-		args = append(args, "-x", "--audio-format", strings.ToLower(snap.Format.Ext), "--audio-quality", "0")
-	} else {
+		if ff != "" {
+			args = append(args, "-x", "--audio-format", strings.ToLower(snap.Format.Ext), "--audio-quality", "0")
+		}
+	} else if att.mergeMP4 && ff != "" {
 		args = append(args, "--merge-output-format", "mp4")
 	}
-	if snap.EmbedThumb && ff != "" {
+	if att.embedThumb && ff != "" {
 		args = append(args, "--embed-thumbnail")
 	}
-	if snap.EmbedSubs && !snap.Format.IsAudio && ff != "" {
+	if att.embedSubs && !snap.Format.IsAudio && ff != "" {
 		args = append(args, "--write-subs", "--write-auto-subs", "--sub-langs", "en.*", "--embed-subs")
 	}
 	args = append(args, snap.URL)
@@ -1579,7 +1855,7 @@ func (e *MediaEngine) downloadYtdlp(ctx context.Context, live *DownloadJob, snap
 	hideWindow(cmd)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	cmd.Stderr = cmd.Stdout
 
@@ -1588,10 +1864,11 @@ func (e *MediaEngine) downloadYtdlp(ctx context.Context, live *DownloadJob, snap
 	e.mu.Unlock()
 
 	if err := cmd.Start(); err != nil {
-		return "", err
+		return "", "", err
 	}
 
 	var lastErr string
+	var lastWarn string
 	sc := bufio.NewScanner(stdout)
 	sc.Buffer(make([]byte, 32*1024), 512*1024)
 	for sc.Scan() {
@@ -1600,8 +1877,23 @@ func (e *MediaEngine) downloadYtdlp(ctx context.Context, live *DownloadJob, snap
 			continue
 		}
 		lower := strings.ToLower(line)
-		if strings.HasPrefix(lower, "error:") {
-			lastErr = strings.TrimSpace(strings.TrimPrefix(line, "ERROR:"))
+		if strings.HasPrefix(lower, "error:") || strings.Contains(lower, "] error:") {
+			if idx := strings.Index(lower, "error:"); idx >= 0 {
+				msg := strings.TrimSpace(line[idx+len("error:"):])
+				if msg != "" {
+					lastErr = msg
+				}
+			}
+		} else if strings.HasPrefix(lower, "warning:") && (strings.Contains(lower, "403") || strings.Contains(lower, "http error") || strings.Contains(lower, "sign in") || strings.Contains(lower, "ffmpeg") || strings.Contains(lower, "sabr")) {
+			lastWarn = strings.TrimSpace(line[len("warning:"):])
+		}
+
+		if resolved := titleFromYtdlpLine(line); resolved != "" {
+			e.mu.Lock()
+			if live.Title == "" || strings.HasPrefix(strings.ToLower(strings.TrimSpace(live.Title)), "http") {
+				live.Title = resolved
+			}
+			e.mu.Unlock()
 		}
 
 		e.mu.Lock()
@@ -1661,15 +1953,19 @@ func (e *MediaEngine) downloadYtdlp(ctx context.Context, live *DownloadJob, snap
 	waitErr := cmd.Wait()
 	if waitErr != nil {
 		if h.paused || h.killed {
-			return "", ctx.Err()
+			return "", "", ctx.Err()
 		}
-		if lastErr != "" {
-			return "", errors.New(lastErr)
+		if lastErr == "" {
+			lastErr = lastWarn
 		}
-		return "", errors.New("download failed")
+		return "", lastErr, waitErr
 	}
 
-	return pickOutputFile(tmpDir)
+	outFile, err := pickOutputFile(tmpDir)
+	if err != nil {
+		return "", err.Error(), err
+	}
+	return outFile, "", nil
 }
 
 func pickOutputFile(dir string) (string, error) {

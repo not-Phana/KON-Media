@@ -179,3 +179,63 @@ func TestNormalizeSearchTitleAndDedupe(t *testing.T) {
 	}
 }
 
+func TestDownloadFallbackHelpers(t *testing.T) {
+	if !isYouTubeURL("https://www.youtube.com/watch?v=uHBhY4olGsQ") {
+		t.Fatal("expected youtube.com URL to match")
+	}
+	if !isYouTubeURL("https://youtu.be/uHBhY4olGsQ") {
+		t.Fatal("expected youtu.be URL to match")
+	}
+	if isYouTubeURL("https://www.tiktok.com/@user/video/123") {
+		t.Fatal("expected tiktok URL not to match YouTube")
+	}
+
+	if !isYtdlpUpdateWorthyError("HTTP Error 403: Forbidden") {
+		t.Fatal("expected 403 to trigger update")
+	}
+	if !isYtdlpUpdateWorthyError("SABR streaming missing url") {
+		t.Fatal("expected SABR error to trigger update")
+	}
+	if isYtdlpUpdateWorthyError("Video is private") {
+		t.Fatal("expected private video not to trigger update")
+	}
+
+	if got := friendlyDownloadError("ERROR: HTTP Error 403: Forbidden"); !strings.Contains(got, "403") {
+		t.Fatalf("unexpected friendly 403 error: %s", got)
+	}
+	if got := friendlyDownloadError("Sign in to confirm you're not a bot"); !strings.Contains(got, "bot check") {
+		t.Fatalf("unexpected friendly bot error: %s", got)
+	}
+
+	if got := titleFromYtdlpLine(`[download] Destination: C:\tmp\Cool Song [uHBhY4olGsQ].f137.mp4`); got != "Cool Song" {
+		t.Fatalf("unexpected title from Destination: %q", got)
+	}
+	if got := titleFromYtdlpLine(`[Merger] Merging formats into "C:\tmp\My Video [uHBhY4olGsQ].mp4"`); got != "My Video" {
+		t.Fatalf("unexpected title from Merger: %q", got)
+	}
+
+	snap := DownloadJob{URL: "https://www.youtube.com/watch?v=uHBhY4olGsQ", Format: formatByID("1080"), EmbedThumb: true, EmbedSubs: true}
+	ytAttempts := buildDownloadAttempts(snap, true, true)
+	if len(ytAttempts) != 3 {
+		t.Fatalf("expected 3 attempts, got %d", len(ytAttempts))
+	}
+	if !ytAttempts[0].embedThumb || !ytAttempts[0].embedSubs || ytAttempts[0].concurrent != 4 {
+		t.Fatalf("unexpected primary attempt: %+v", ytAttempts[0])
+	}
+	if ytAttempts[1].embedThumb || ytAttempts[1].embedSubs || ytAttempts[1].concurrent != 1 || len(ytAttempts[1].extractorArgs) == 0 || !ytAttempts[1].cleanPart {
+		t.Fatalf("unexpected fallback attempt: %+v", ytAttempts[1])
+	}
+	if ytAttempts[2].mergeMP4 || !ytAttempts[2].forceIPv4 || !ytAttempts[2].geoBypass || !ytAttempts[2].updateFirst {
+		t.Fatalf("unexpected compat attempt: %+v", ytAttempts[2])
+	}
+
+	noFFAttempts := buildDownloadAttempts(snap, false, false)
+	if noFFAttempts[0].format != "best[ext=mp4]/best" || noFFAttempts[0].mergeMP4 || noFFAttempts[0].embedThumb {
+		t.Fatalf("expected progressive format when FFmpeg missing, got %+v", noFFAttempts[0])
+	}
+	if len(noFFAttempts[1].extractorArgs) != 0 {
+		t.Fatalf("expected no YouTube extractor args for non-YouTube URL, got %+v", noFFAttempts[1].extractorArgs)
+	}
+}
+
+

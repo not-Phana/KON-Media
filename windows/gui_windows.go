@@ -2524,13 +2524,29 @@ func (a *nativeApp) paintQueue(hdc uintptr, x, y, w int32) int32 {
 				stCol = colDanger
 			}
 			meta := fmt.Sprintf("%s · %.0f%%", strings.ToUpper(j.Format.Ext), j.Progress)
-			if j.SpeedText != "" && j.Status == StatusDownloading {
-				meta += " · " + j.SpeedText
+			switch j.Status {
+			case StatusFailed:
+				meta = fmt.Sprintf("%s · Failed", strings.ToUpper(j.Format.Ext))
+				if strings.TrimSpace(j.Error) != "" {
+					meta += " · " + strings.TrimSpace(j.Error)
+				}
+			case StatusPaused:
+				meta = fmt.Sprintf("%s · Paused · %.0f%%", strings.ToUpper(j.Format.Ext), j.Progress)
+			case StatusMerging:
+				meta = fmt.Sprintf("%s · Saving file…", strings.ToUpper(j.Format.Ext))
+			case StatusCompleted:
+				meta = fmt.Sprintf("%s · Saved", strings.ToUpper(j.Format.Ext))
+			case StatusCancelled:
+				meta = fmt.Sprintf("%s · Cancelled", strings.ToUpper(j.Format.Ext))
+			default:
+				if j.SpeedText != "" {
+					meta += " · " + j.SpeedText
+				}
+				if j.EtaText != "" && j.Status == StatusDownloading {
+					meta += " · " + j.EtaText
+				}
 			}
-			if j.EtaText != "" {
-				meta += " · " + j.EtaText
-			}
-			drawTextRect(hdc, a.fontMonoS, meta, rect{tx, y + a.px(30), x + w - a.px(170), y + a.px(48)}, stCol, dtVCenter|dtSingleLine|dtEndEllip)
+			drawTextRect(hdc, a.fontMonoS, meta, rect{tx, y + a.px(30), x + w - a.px(126), y + a.px(48)}, stCol, dtVCenter|dtSingleLine|dtEndEllip)
 
 			bx := x + w
 			jobID := j.ID

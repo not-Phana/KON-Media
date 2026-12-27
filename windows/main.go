@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-const appVersion = "7.2.0"
+const appVersion = "7.3.0"
 
 type healthPayload struct {
 	App     string `json:"app"`
