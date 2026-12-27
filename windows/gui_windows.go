@@ -105,6 +105,7 @@ type nativeApp struct {
 	dismissClip  string
 	thumbs       map[string]*dibImage
 	thumbsFlight map[string]bool
+	thumbsFail   map[string]time.Time
 	thumbClient  *http.Client
 
 	scrollY   int32
@@ -604,41 +605,85 @@ func (a *nativeApp) checkClipboard() {
 	}
 }
 
-func (a *nativeApp) fetchThumbAsync(url string) {
-	if url == "" {
+func (a *nativeApp) thumbKey(rawURL, videoID string) string {
+	if id := extractYouTubeID(videoID, rawURL); id != "" {
+		return "yt:" + id
+	}
+	return rawURL
+}
+
+func (a *nativeApp) getThumb(rawURL, videoID string) *dibImage {
+	k := a.thumbKey(rawURL, videoID)
+	if k == "" {
+		return nil
+	}
+	a.mu.Lock()
+	d := a.thumbs[k]
+	a.mu.Unlock()
+	return d
+}
+
+func (a *nativeApp) fetchThumbAsync(rawURL, videoID string) {
+	k := a.thumbKey(rawURL, videoID)
+	if k == "" {
 		return
 	}
 	a.mu.Lock()
-	if _, ok := a.thumbs[url]; ok || a.thumbsFlight[url] {
+	if _, ok := a.thumbs[k]; ok || a.thumbsFlight[k] {
 		a.mu.Unlock()
 		return
 	}
-	a.thumbsFlight[url] = true
+	if failedAt, ok := a.thumbsFail[k]; ok && time.Since(failedAt) < 30*time.Second {
+		a.mu.Unlock()
+		return
+	}
+	a.thumbsFlight[k] = true
 	a.mu.Unlock()
 
+	candidates := thumbCandidates(rawURL, videoID)
 	go func() {
 		defer func() {
 			a.mu.Lock()
-			delete(a.thumbsFlight, url)
+			delete(a.thumbsFlight, k)
 			a.mu.Unlock()
 		}()
-		resp, err := a.thumbClient.Get(url)
-		if err != nil {
-			return
-		}
-		defer resp.Body.Close()
-		data, err := io.ReadAll(io.LimitReader(resp.Body, 2*1024*1024))
-		if err != nil {
-			return
-		}
-		dib := decodeDIBImage(data, 0x1B, 0x1A, 0x17)
-		if dib == nil {
-			return
+		var dib *dibImage
+		for _, u := range candidates {
+			req, err := http.NewRequest("GET", u, nil)
+			if err != nil {
+				continue
+			}
+			req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+			req.Header.Set("Accept", "image/jpeg,image/png,image/webp,image/*,*/*;q=0.8")
+			resp, err := a.thumbClient.Do(req)
+			if err != nil {
+				continue
+			}
+			if resp.StatusCode != http.StatusOK {
+				_ = resp.Body.Close()
+				continue
+			}
+			data, err := io.ReadAll(io.LimitReader(resp.Body, 2*1024*1024))
+			_ = resp.Body.Close()
+			if err != nil || len(data) == 0 {
+				continue
+			}
+			if d := decodeDIBImage(data, 0x1B, 0x1A, 0x17); d != nil {
+				dib = d
+				break
+			}
 		}
 		a.mu.Lock()
-		a.thumbs[url] = dib
+		if dib != nil {
+			a.thumbs[k] = dib
+			delete(a.thumbsFail, k)
+		} else {
+			a.thumbsFail[k] = time.Now()
+		}
 		a.mu.Unlock()
-		_, _, _ = procPostMessageW.Call(a.hwnd, wmAppThumb, 0, 0)
+		if dib != nil {
+			_, _, _ = procPostMessageW.Call(a.hwnd, wmAppThumb, 0, 0)
+		}
 	}()
 }
 
@@ -683,7 +728,7 @@ func (a *nativeApp) triggerSearch(raw string) {
 		}
 		a.mu.Unlock()
 		for _, it := range res {
-			a.fetchThumbAsync(it.ThumbnailURL)
+			a.fetchThumbAsync(it.ThumbnailURL, it.ID)
 		}
 		_, _, _ = procPostMessageW.Call(a.hwnd, wmAppSearchOK, 0, 0)
 	}()
@@ -1505,17 +1550,18 @@ func (a *nativeApp) paintQueue(hdc uintptr, x, y, w int32) int32 {
 	for _, j := range jobs {
 		rowH := a.px(92)
 		if y+rowH >= a.px(40) && y <= a.winH {
-			if j.ThumbnailURL != "" {
-				a.fetchThumbAsync(j.ThumbnailURL)
+			ytID := extractYouTubeID("", j.URL)
+			dib := a.getThumb(j.ThumbnailURL, ytID)
+			if dib == nil && (j.ThumbnailURL != "" || ytID != "") {
+				a.fetchThumbAsync(j.ThumbnailURL, ytID)
 			}
-			a.mu.Lock()
-			dib := a.thumbs[j.ThumbnailURL]
-			a.mu.Unlock()
 			tw, th := a.px(88), a.px(50)
 			tr := rect{x, y + a.px(8), x + tw, y + a.px(8) + th}
 			drawRoundBox(hdc, tr, a.px(6), colSurface, colBorder)
 			if dib != nil {
-				drawDIB(hdc, dib, tr)
+				drawDIB(hdc, dib, rect{tr.Left + 1, tr.Top + 1, tr.Right - 1, tr.Bottom - 1})
+			} else {
+				drawTextRect(hdc, a.fontSmall, "▶", tr, colSubtle, dtCenter|dtVCenter|dtSingleLine)
 			}
 			tx := tr.Right + a.px(14)
 			drawTextRect(hdc, a.fontBold, j.Title, rect{tx, y + a.px(8), x + w - a.px(250), y + a.px(30)}, colText, dtVCenter|dtSingleLine|dtEndEllip)

@@ -3,11 +3,6 @@
 package main
 
 import (
-	"bytes"
-	"image"
-	"image/draw"
-	_ "image/jpeg"
-	_ "image/png"
 	"syscall"
 	"unsafe"
 )
@@ -521,65 +516,47 @@ func drawTextRect(hdc uintptr, font uintptr, text string, r rect, color uintptr,
 	_, _, _ = procSelectObject.Call(hdc, oldFont)
 }
 
-// dibImage holds a decoded top-down 32-bit BGRA buffer ready for StretchDIBits.
-type dibImage struct {
-	W    int32
-	H    int32
-	BGRA []byte
-}
-
-func decodeDIBImage(raw []byte, bgR, bgG, bgB byte) *dibImage {
-	img, _, err := image.Decode(bytes.NewReader(raw))
-	if err != nil {
-		return nil
-	}
-	b := img.Bounds()
-	w, h := b.Dx(), b.Dy()
-	if w <= 0 || h <= 0 {
-		return nil
-	}
-	rgba := image.NewRGBA(image.Rect(0, 0, w, h))
-	draw.Draw(rgba, rgba.Bounds(), &image.Uniform{C: colorRGBA(bgR, bgG, bgB)}, image.Point{}, draw.Src)
-	draw.Draw(rgba, rgba.Bounds(), img, b.Min, draw.Over)
-	bgra := make([]byte, w*h*4)
-	for i := 0; i < len(rgba.Pix); i += 4 {
-		bgra[i+0] = rgba.Pix[i+2] // B
-		bgra[i+1] = rgba.Pix[i+1] // G
-		bgra[i+2] = rgba.Pix[i+0] // R
-		bgra[i+3] = 255
-	}
-	return &dibImage{W: int32(w), H: int32(h), BGRA: bgra}
-}
-
-type simpleRGBA struct{ r, g, b byte }
-
-func colorRGBA(r, g, b byte) simpleRGBA { return simpleRGBA{r, g, b} }
-
-func (c simpleRGBA) RGBA() (r, g, b, a uint32) {
-	return uint32(c.r) * 257, uint32(c.g) * 257, uint32(c.b) * 257, 0xffff
-}
+const colorOnColor = 3
 
 func drawDIB(hdc uintptr, d *dibImage, dst rect) {
-	if d == nil || len(d.BGRA) == 0 {
+	if d == nil || len(d.BGRA) == 0 || d.W <= 0 || d.H <= 0 {
+		return
+	}
+	dstW := dst.Right - dst.Left
+	dstH := dst.Bottom - dst.Top
+	if dstW <= 0 || dstH <= 0 {
 		return
 	}
 	var bi bitmapInfo
 	bi.BmiHeader.BiSize = uint32(unsafe.Sizeof(bitmapInfoHeader{}))
 	bi.BmiHeader.BiWidth = d.W
-	bi.BmiHeader.BiHeight = -d.H // top-down
+	bi.BmiHeader.BiHeight = d.H // positive = standard bottom-up Windows DIB
 	bi.BmiHeader.BiPlanes = 1
 	bi.BmiHeader.BiBitCount = 32
 	bi.BmiHeader.BiCompression = biRGB
+	bi.BmiHeader.BiSizeImage = uint32(len(d.BGRA))
 
 	_, _, _ = procSetStretchBltMode.Call(hdc, halftone)
 	_, _, _ = procSetBrushOrgEx.Call(hdc, 0, 0, 0)
-	_, _, _ = procStretchDIBits.Call(
+	copied, _, _ := procStretchDIBits.Call(
 		hdc,
-		uintptr(dst.Left), uintptr(dst.Top), uintptr(dst.Right-dst.Left), uintptr(dst.Bottom-dst.Top),
+		uintptr(dst.Left), uintptr(dst.Top), uintptr(dstW), uintptr(dstH),
 		0, 0, uintptr(d.W), uintptr(d.H),
 		uintptr(unsafe.Pointer(&d.BGRA[0])),
 		uintptr(unsafe.Pointer(&bi)),
 		dibRGBColors,
 		srccopy,
 	)
+	if copied == 0 || int32(copied) < 0 {
+		_, _, _ = procSetStretchBltMode.Call(hdc, colorOnColor)
+		_, _, _ = procStretchDIBits.Call(
+			hdc,
+			uintptr(dst.Left), uintptr(dst.Top), uintptr(dstW), uintptr(dstH),
+			0, 0, uintptr(d.W), uintptr(d.H),
+			uintptr(unsafe.Pointer(&d.BGRA[0])),
+			uintptr(unsafe.Pointer(&bi)),
+			dibRGBColors,
+			srccopy,
+		)
+	}
 }
