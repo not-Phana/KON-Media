@@ -116,6 +116,7 @@
   .quick-grab select { height: 36px; background: var(--bar); border: 1px solid var(--border); border-radius: 8px; padding: 0 8px; font-size: 12.5px; outline: none; }
 
   .chips { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
+  #recentSearches { overflow: hidden; max-width: 100%; }
   .chip { max-width: 100%; min-width: 0; height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--alt); color: var(--muted); font-size: 12.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 30px; transition: background 120ms, color 120ms, border-color 120ms; }
   #recentSearches .chip { max-width: min(100%, 260px); }
   .chip:hover { color: var(--text); border-color: #4a463f; }
@@ -143,7 +144,8 @@
   .shortcut-item:nth-last-child(-n+2) { border-bottom: none; }
 
   /* Search results */
-  .results-bar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; gap: 12px; }
+  .results-bar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; gap: 12px; min-width: 0; }
+  #resultsMeta { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .result-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(265px, 1fr)); gap: 18px 16px; }
   .film-card { display: flex; flex-direction: column; border-bottom: 1px solid var(--border); padding-bottom: 12px; }
   .thumb-wrap { position: relative; aspect-ratio: 16/9; background: var(--surface); border-radius: 8px; overflow: hidden; cursor: pointer; }
@@ -239,7 +241,7 @@
       <img src="/kon-icon.png" alt="KON Media" />
       <div>
         <div class="brand-name">KON Media</div>
-        <div class="brand-sub">Desktop · v7.3.1</div>
+        <div class="brand-sub">Desktop · v7.3.2</div>
       </div>
     </div>
 
@@ -596,7 +598,7 @@
               <div>
                 <div style="font-size:11.5px;color:var(--subtle)">Made by</div>
                 <div style="font-size:15px;font-weight:600;margin-top:1px">PK Intelligence</div>
-                <div class="mono" style="font-size:11.5px;color:var(--muted);margin-top:2px" id="aboutVerText">KON Media Windows v7.3.1</div>
+                <div class="mono" style="font-size:11.5px;color:var(--muted);margin-top:2px" id="aboutVerText">KON Media Windows v7.3.2</div>
               </div>
             </div>
           </div>
@@ -843,7 +845,7 @@ $('clearRecentBtn').onclick = async () => {
 };
 
 async function runSearch() {
-  const q = $('searchInput').value.trim();
+  const q = $('searchInput').value.replace(/\s+/g, ' ').trim();
   if (!q) return;
   switchView('home');
   if (/^https?:\/\//i.test(q)) {
@@ -856,15 +858,20 @@ async function runSearch() {
     handleURL(q);
     return;
   }
+  if (q.length > 200) {
+    toast('Search query is too long — paste a link or a shorter search');
+    return;
+  }
+  const preview = q.length > 80 ? q.slice(0, 77) + '…' : q;
   $('searchProgress').classList.add('show');
   $('homeDashboard').style.display = 'none';
   $('searchResultsWrap').style.display = 'block';
-  $('resultsMeta').textContent = `Searching "${q}"…`;
+  $('resultsMeta').textContent = `Searching "${preview}"…`;
   $('searchGrid').innerHTML = '';
   try {
     const data = await api('/api/search?q=' + encodeURIComponent(q) + '&limit=20');
     const results = data.results || [];
-    $('resultsMeta').textContent = `${results.length} results for "${q}"`;
+    $('resultsMeta').textContent = `${results.length} results for "${preview}"`;
     renderResults(results);
   } catch (e) {
     $('resultsMeta').textContent = e.message;

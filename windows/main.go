@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-const appVersion = "7.3.1"
+const appVersion = "7.3.2"
 
 type healthPayload struct {
 	App     string `json:"app"`
@@ -40,12 +40,12 @@ func checkRunningInstance(port int) (sameApp bool, version string) {
 }
 
 func requestRemoteQuit(port int) {
-	client := &http.Client{Timeout: 600 * time.Millisecond}
+	client := &http.Client{Timeout: 800 * time.Millisecond}
 	resp, err := client.Post(fmt.Sprintf("http://127.0.0.1:%d/api/quit", port), "application/json", nil)
 	if err == nil {
 		_ = resp.Body.Close()
 	}
-	for i := 0; i < 8; i++ {
+	for i := 0; i < 25; i++ {
 		time.Sleep(100 * time.Millisecond)
 		if ok, _ := checkRunningInstance(port); !ok {
 			return

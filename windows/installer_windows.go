@@ -163,7 +163,7 @@ func setStartupEnabledPath(exePath string, enable bool) error {
 func stopInstalledProcess(targetExe string, port int) {
 	requestRemoteQuit(port)
 	script := fmt.Sprintf(
-		`Get-Process -Name 'KON-Media' -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne %d -and $_.Path -eq %s } | Stop-Process -Force -ErrorAction SilentlyContinue`,
+		`Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne %d -and ($_.Path -eq %s -or $_.ProcessName -eq 'KON-Media' -or $_.ProcessName -like 'KON-Media (*') } | Stop-Process -Force -ErrorAction SilentlyContinue`,
 		os.Getpid(),
 		psQuote(targetExe),
 	)
