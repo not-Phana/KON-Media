@@ -120,7 +120,7 @@ var (
 	appFormats = defaultFormats()
 )
 
-func runNativeApp(engine *MediaEngine, settings *SettingsStore, version, serverAddr string, startHidden bool, onQuit func()) {
+func runNativeApp(engine *MediaEngine, settings *SettingsStore, version, serverAddr string, startHidden, justInstalled bool, onQuit func()) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 
@@ -217,6 +217,11 @@ func runNativeApp(engine *MediaEngine, settings *SettingsStore, version, serverA
 	app.addTrayIcon()
 	app.refreshLibraryAsync()
 	_, _, _ = procSetTimer.Call(hwnd, timerRefresh, 1000, 0)
+
+	if justInstalled {
+		app.showTrayBalloon("KON Media installed on this PC", "Added to Start Menu, Desktop, and Windows Settings → Apps. You can safely delete the file in Downloads.")
+		app.toast("Installed on this PC — Start Menu, Desktop & Settings → Apps")
+	}
 
 	if !startHidden {
 		_, _, _ = procShowWindow.Call(hwnd, swShow)
@@ -1887,7 +1892,7 @@ func (a *nativeApp) paintSettings(hdc uintptr, x, y, w int32) int32 {
 	})
 
 	// Right column: System & engines + PK Intelligence About
-	rp := rect{rightX, y, rightX + rightW, y + a.px(284)}
+	rp := rect{rightX, y, rightX + rightW, y + a.px(344)}
 	drawRoundBox(hdc, rp, a.px(10), colSurface, colBorder)
 	drawTextRect(hdc, a.fontBold, "System, server & engines", rect{rp.Left + a.px(18), rp.Top + a.px(14), rp.Right - a.px(18), rp.Top + a.px(36)}, colText, dtLeft|dtSingleLine)
 	sy := rp.Top + a.px(46)
@@ -1940,6 +1945,20 @@ func (a *nativeApp) paintSettings(hdc uintptr, x, y, w int32) int32 {
 
 	drawTextRect(hdc, a.fontBody, "Built-in local server", rect{rp.Left + a.px(18), sy, rp.Right - a.px(18), sy + a.px(20)}, colText, dtLeft|dtSingleLine)
 	drawTextRect(hdc, a.fontMonoS, "Running at "+a.serverAddr+" (stays live in tray)", rect{rp.Left + a.px(18), sy + a.px(20), rp.Right - a.px(18), sy + a.px(38)}, colSuccess, dtLeft|dtSingleLine|dtEndEllip)
+	sy += a.px(48)
+	fillSolidRect(hdc, rect{rp.Left + a.px(18), sy, rp.Right - a.px(18), sy + 1}, colBorder)
+	sy += a.px(12)
+
+	instDir := installDirPath()
+	drawTextRect(hdc, a.fontBody, "Installed on this PC", rect{rp.Left + a.px(18), sy, rp.Right - a.px(110), sy + a.px(20)}, colText, dtLeft|dtSingleLine)
+	drawTextRect(hdc, a.fontMonoS, instDir, rect{rp.Left + a.px(18), sy + a.px(20), rp.Right - a.px(110), sy + a.px(38)}, colSubtle, dtLeft|dtSingleLine|dtEndEllip)
+	a.drawBtn(hdc, rect{rp.Right - a.px(98), sy + a.px(4), rp.Right - a.px(18), sy + a.px(34)}, "Uninstall", "danger", func() {
+		go func() {
+			if runUninstall(8899, false) {
+				_, _, _ = procPostMessageW.Call(a.hwnd, wmAppQuit, 0, 0)
+			}
+		}()
+	})
 
 	// PK Intelligence About card
 	ap := rect{rightX, rp.Bottom + a.px(14), rightX + rightW, rp.Bottom + a.px(96)}

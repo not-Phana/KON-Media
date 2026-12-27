@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-const appVersion = "4.0.0"
+const appVersion = "5.0.0"
 
 type healthPayload struct {
 	App     string `json:"app"`
@@ -57,10 +57,18 @@ func main() {
 	port := flag.Int("port", 8899, "local loopback port")
 	background := flag.Bool("background", false, "start hidden in the Windows system tray")
 	noBrowser := flag.Bool("no-browser", false, "run server headless without GUI window")
+	noInstall := flag.Bool("no-install", false, "run portable without installing to Programs")
+	justInstalled := flag.Bool("just-installed", false, "internal flag set after self-install handoff")
+	uninstall := flag.Bool("uninstall", false, "uninstall KON Media from this computer")
+	quiet := flag.Bool("quiet", false, "skip confirmation dialogs during uninstall")
 	installStartup := flag.Bool("install-startup", false, "register KON Media to run on Windows startup and exit")
 	removeStartup := flag.Bool("remove-startup", false, "remove KON Media from Windows startup and exit")
 	flag.Parse()
 
+	if *uninstall {
+		runUninstall(*port, *quiet)
+		return
+	}
 	if *installStartup {
 		if err := setStartupEnabled(true); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -79,6 +87,15 @@ func main() {
 	}
 
 	setAppUserModelID()
+
+	// Permanently install KON-Media.exe into %LOCALAPPDATA%\Programs\KON Media on first run
+	// (Start Menu, Desktop shortcut, Settings -> Apps -> Installed apps, auto-start on boot).
+	if !*noInstall && !*noBrowser && !*justInstalled {
+		if ensureInstalled(appVersion, *port, *background) {
+			return
+		}
+	}
+
 	dataDir, downloadDir := defaultPaths()
 	_ = os.MkdirAll(dataDir, 0o755)
 	_ = os.MkdirAll(downloadDir, 0o755)
@@ -93,7 +110,7 @@ func main() {
 			}
 			return
 		}
-		// Never reuse an older v1/v2/v3 server. Ask it to quit or pick a fresh port.
+		// Never reuse an older v1/v2/v3/v4 server. Ask it to quit or pick a fresh port.
 		requestRemoteQuit(*port)
 		if stillRunning, _ := checkRunningInstance(*port); stillRunning {
 			useFreshPort = true
@@ -160,5 +177,5 @@ func main() {
 
 	// Run the real native Win32 desktop window + system tray on the OS main thread.
 	// Closing the window hides it to the tray; only Tray -> Quit (or Quit button) stops the server.
-	runNativeApp(engine, settings, appVersion, serverAddr, *background, shutdownAndExit)
+	runNativeApp(engine, settings, appVersion, serverAddr, *background, *justInstalled, shutdownAndExit)
 }

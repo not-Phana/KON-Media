@@ -8,4 +8,4 @@ func focusExistingWindow() bool {
 	return false
 }
 
-func runNativeApp(_ *MediaEngine, _ *SettingsStore, _, _ string, _ bool, _ func()) {}
+func runNativeApp(_ *MediaEngine, _ *SettingsStore, _, _ string, _, _ bool, _ func()) {}
