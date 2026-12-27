@@ -16,7 +16,7 @@
       "0409": {
         "identity": {
           "name": "PKIntelligence.KONMedia",
-          "version": "3.0.0.0"
+          "version": "4.0.0.0"
         },
         "description": "KON Media Desktop Video & Audio Workstation",
         "minimum-os": "win10",
@@ -40,20 +40,20 @@
     "#1": {
       "0000": {
         "fixed": {
-          "file_version": "3.0.0.0",
-          "product_version": "3.0.0.0"
+          "file_version": "4.0.0.0",
+          "product_version": "4.0.0.0"
         },
         "info": {
           "0409": {
             "Comments": "KON Media Desktop Application by PK Intelligence",
             "CompanyName": "PK Intelligence",
             "FileDescription": "KON Media",
-            "FileVersion": "3.0.0.0",
+            "FileVersion": "4.0.0.0",
             "InternalName": "KON-Media",
             "LegalCopyright": "Copyright © 2026 PK Intelligence",
             "OriginalFilename": "KON-Media.exe",
             "ProductName": "KON Media",
-            "ProductVersion": "3.0.0.0"
+            "ProductVersion": "4.0.0.0"
           }
         }
       }

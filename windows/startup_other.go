@@ -47,6 +47,14 @@ func revealInExplorer(_ string, _ bool) error {
 	return nil
 }
 
+func openWithDefaultPlayer(_ string) error {
+	return nil
+}
+
+func playStreamNative(_, _, _ string) error {
+	return nil
+}
+
 func pickFolderDialog(_ string) (string, error) {
 	return "", errors.New("native folder picker is available on Windows")
 }

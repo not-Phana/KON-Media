@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"unsafe"
 )
 
 const (
@@ -103,6 +104,45 @@ func revealInExplorer(targetPath string, isFile bool) error {
 		cmd = exec.Command("explorer.exe", targetPath)
 	}
 	return cmd.Start()
+}
+
+func openWithDefaultPlayer(target string) error {
+	shell32 := syscall.NewLazyDLL("shell32.dll")
+	shellExec := shell32.NewProc("ShellExecuteW")
+	verb, err1 := syscall.UTF16PtrFromString("open")
+	tgt, err2 := syscall.UTF16PtrFromString(target)
+	if err1 != nil {
+		return err1
+	}
+	if err2 != nil {
+		return err2
+	}
+	r, _, _ := shellExec.Call(0, uintptr(unsafe.Pointer(verb)), uintptr(unsafe.Pointer(tgt)), 0, 0, 1)
+	if r <= 32 {
+		return fmt.Errorf("failed to open media (code %d)", r)
+	}
+	return nil
+}
+
+func playStreamNative(streamURL, title, ffmpegDir string) error {
+	candidates := []string{}
+	if ffmpegDir != "" {
+		candidates = append(candidates, filepath.Join(ffmpegDir, "ffplay.exe"))
+	}
+	if p, err := exec.LookPath("ffplay.exe"); err == nil {
+		candidates = append(candidates, p)
+	}
+	for _, bin := range candidates {
+		if _, err := os.Stat(bin); err == nil {
+			args := []string{"-autoexit", "-window_title", title, streamURL}
+			cmd := exec.Command(bin, args...)
+			hideWindow(cmd)
+			if err := cmd.Start(); err == nil {
+				return nil
+			}
+		}
+	}
+	return openWithDefaultPlayer(streamURL)
 }
 
 func pickFolderDialog(initial string) (string, error) {

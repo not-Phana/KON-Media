@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-const appVersion = "3.0.0"
+const appVersion = "4.0.0"
 
 type healthPayload struct {
 	App     string `json:"app"`
@@ -55,8 +55,8 @@ func requestRemoteQuit(port int) {
 
 func main() {
 	port := flag.Int("port", 8899, "local loopback port")
-	background := flag.Bool("background", false, "run quietly in background (used by Windows startup)")
-	noBrowser := flag.Bool("no-browser", false, "do not launch desktop app window")
+	background := flag.Bool("background", false, "start hidden in the Windows system tray")
+	noBrowser := flag.Bool("no-browser", false, "run server headless without GUI window")
 	installStartup := flag.Bool("install-startup", false, "register KON Media to run on Windows startup and exit")
 	removeStartup := flag.Bool("remove-startup", false, "remove KON Media from Windows startup and exit")
 	flag.Parse()
@@ -83,22 +83,17 @@ func main() {
 	_ = os.MkdirAll(dataDir, 0o755)
 	_ = os.MkdirAll(downloadDir, 0o755)
 
-	appURL := fmt.Sprintf("http://127.0.0.1:%d", *port)
+	serverAddr := fmt.Sprintf("127.0.0.1:%d", *port)
 	useFreshPort := false
 
 	if sameApp, ver := checkRunningInstance(*port); sameApp {
 		if ver == appVersion {
 			if !*background && !*noBrowser {
-				if !focusExistingWindow() {
-					if !runNativeWindow(appURL, dataDir, nil) {
-						openAppWindow(appURL)
-					}
-				}
+				_ = focusExistingWindow()
 			}
 			return
 		}
-		// An older KON Media (e.g. v1.0.0 or v2.0.0) is still running on this port.
-		// Never reuse an outdated UI/server: ask it to quit, or bind a fresh port.
+		// Never reuse an older v1/v2/v3 server. Ask it to quit or pick a fresh port.
 		requestRemoteQuit(*port)
 		if stillRunning, _ := checkRunningInstance(*port); stillRunning {
 			useFreshPort = true
@@ -125,16 +120,14 @@ func main() {
 		version:  appVersion,
 		onQuit: func() {
 			time.Sleep(120 * time.Millisecond)
-			closeNativeWindow()
 			shutdownAndExit()
 		},
 	}
 
-	addr := fmt.Sprintf("127.0.0.1:%d", *port)
 	var ln net.Listener
 	var err error
 	if !useFreshPort {
-		ln, err = net.Listen("tcp", addr)
+		ln, err = net.Listen("tcp", serverAddr)
 	}
 	if useFreshPort || err != nil {
 		ln, err = net.Listen("tcp", "127.0.0.1:0")
@@ -142,7 +135,7 @@ func main() {
 			fmt.Fprintf(os.Stderr, "failed to bind loopback port: %v\n", err)
 			os.Exit(1)
 		}
-		appURL = fmt.Sprintf("http://%s", ln.Addr().String())
+		serverAddr = ln.Addr().String()
 	}
 
 	httpServer = &http.Server{
@@ -150,9 +143,9 @@ func main() {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
-	fmt.Printf("KON Media Windows v%s running at %s\n", appVersion, appURL)
+	fmt.Printf("KON Media Native v%s running at http://%s\n", appVersion, serverAddr)
 
-	if *background || *noBrowser {
+	if *noBrowser {
 		if err := httpServer.Serve(ln); err != nil && err != http.ErrServerClosed {
 			fmt.Fprintf(os.Stderr, "server error: %v\n", err)
 			os.Exit(1)
@@ -160,21 +153,12 @@ func main() {
 		return
 	}
 
-	// Serve local API/UI in background and run the native Win32/WebView2 window on the OS main thread.
-	serverDone := make(chan error, 1)
+	// Keep the built-in local HTTP server running persistently in the background.
 	go func() {
-		serverDone <- httpServer.Serve(ln)
+		_ = httpServer.Serve(ln)
 	}()
 
-	time.Sleep(100 * time.Millisecond)
-	if runNativeWindow(appURL, dataDir, shutdownAndExit) {
-		return
-	}
-
-	// Fallback only when WebView2 Runtime is missing on an older Windows install.
-	openAppWindow(appURL)
-	if err := <-serverDone; err != nil && err != http.ErrServerClosed {
-		fmt.Fprintf(os.Stderr, "server error: %v\n", err)
-		os.Exit(1)
-	}
+	// Run the real native Win32 desktop window + system tray on the OS main thread.
+	// Closing the window hides it to the tray; only Tray -> Quit (or Quit button) stops the server.
+	runNativeApp(engine, settings, appVersion, serverAddr, *background, shutdownAndExit)
 }
