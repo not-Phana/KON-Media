@@ -52,8 +52,11 @@ const (
 	wmLButtonDblClk  = 0x0203
 	wmRButtonUp      = 0x0205
 	wmMouseWheel     = 0x020A
+	wmMouseLeave     = 0x02A3
 	wmDpiChanged     = 0x02E0
 	wmSetIcon        = 0x0080
+
+	tmeLeave = 0x00000002
 
 	// WM_NCHITTEST codes
 	htClient      = 1
@@ -223,6 +226,7 @@ var (
 	procTrackPopupMenu     = modUser32.NewProc("TrackPopupMenu")
 	procDestroyMenu        = modUser32.NewProc("DestroyMenu")
 	procGetCursorPos       = modUser32.NewProc("GetCursorPos")
+	procTrackMouseEvent    = modUser32.NewProc("TrackMouseEvent")
 	procRegisterWindowMsgW = modUser32.NewProc("RegisterWindowMessageW")
 	procIsDialogMessageW   = modUser32.NewProc("IsDialogMessageW")
 	procGetKeyState        = modUser32.NewProc("GetKeyState")
@@ -605,3 +609,47 @@ func drawDIB(hdc uintptr, d *dibImage, dst rect) {
 		)
 	}
 }
+
+type trackMouseEventStruct struct {
+	CbSize      uint32
+	DwFlags     uint32
+	HwndTrack   uintptr
+	DwHoverTime uint32
+}
+
+var _ [24]byte = [unsafe.Sizeof(trackMouseEventStruct{})]byte{}
+
+func trackMouseLeave(hwnd uintptr) {
+	if hwnd == 0 || procTrackMouseEvent.Find() != nil {
+		return
+	}
+	var tme trackMouseEventStruct
+	tme.CbSize = uint32(unsafe.Sizeof(tme))
+	tme.DwFlags = tmeLeave
+	tme.HwndTrack = hwnd
+	_, _, _ = procTrackMouseEvent.Call(uintptr(unsafe.Pointer(&tme)))
+}
+
+func lerpColor(c1, c2 uintptr, t float64) uintptr {
+	if t <= 0 {
+		return c1
+	}
+	if t >= 1 {
+		return c2
+	}
+	r1 := float64(c1 & 0xFF)
+	g1 := float64((c1 >> 8) & 0xFF)
+	b1 := float64((c1 >> 16) & 0xFF)
+	r2 := float64(c2 & 0xFF)
+	g2 := float64((c2 >> 8) & 0xFF)
+	b2 := float64((c2 >> 16) & 0xFF)
+	r := uint32(r1 + (r2-r1)*t + 0.5)
+	g := uint32(g1 + (g2-g1)*t + 0.5)
+	b := uint32(b1 + (b2-b1)*t + 0.5)
+	return uintptr(r | (g << 8) | (b << 16))
+}
+
+func drawRoundSolid(hdc uintptr, r rect, radius int32, fillCol uintptr) {
+	drawRoundBox(hdc, r, radius, fillCol, fillCol)
+}
+

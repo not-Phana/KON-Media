@@ -141,18 +141,18 @@ func drawIcon(hdc uintptr, name string, r rect, col uintptr, stroke int32) {
 
 	case "settings":
 		withPen(hdc, sw, col, func() {
-			l, t := p(8.5, 8.5)
-			ri, b := p(15.5, 15.5)
+			l, t := p(8.8, 8.8)
+			ri, b := p(15.2, 15.2)
 			_, _, _ = procEllipse.Call(hdc, uintptr(l), uintptr(t), uintptr(ri), uintptr(b))
-			l, t = p(5.5, 5.5)
-			ri, b = p(18.5, 18.5)
+			l, t = p(5.8, 5.8)
+			ri, b = p(18.2, 18.2)
 			_, _, _ = procEllipse.Call(hdc, uintptr(l), uintptr(t), uintptr(ri), uintptr(b))
-			// 8 gear ticks
+			// 8 solid gear teeth connected to the outer ring
 			ticks := [][4]float64{
-				{12, 2.8, 12, 5.2}, {12, 18.8, 12, 21.2},
-				{2.8, 12, 5.2, 12}, {18.8, 12, 21.2, 12},
-				{5.5, 5.5, 7.2, 7.2}, {16.8, 16.8, 18.5, 18.5},
-				{18.5, 5.5, 16.8, 7.2}, {7.2, 16.8, 5.5, 18.5},
+				{12, 3.0, 12, 5.8}, {12, 18.2, 12, 21.0},
+				{3.0, 12, 5.8, 12}, {18.2, 12, 21.0, 12},
+				{5.6, 5.6, 7.6, 7.6}, {16.4, 16.4, 18.4, 18.4},
+				{18.4, 5.6, 16.4, 7.6}, {7.6, 16.4, 5.6, 18.4},
 			}
 			for _, tk := range ticks {
 				x1, y1 := p(tk[0], tk[1])

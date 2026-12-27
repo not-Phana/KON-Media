@@ -5,6 +5,7 @@ package main
 import (
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -36,6 +37,7 @@ const (
 	trayMenuQuit      = 2006
 
 	timerRefresh = 1
+	timerAnim    = 2
 	trayIconID   = 1
 )
 
@@ -108,20 +110,53 @@ type nativeApp struct {
 	thumbsFail   map[string]time.Time
 	thumbClient  *http.Client
 
-	scrollY   int32
-	maxScroll int32
-	mouseX    int32
-	mouseY    int32
-	hoverTip  string
-	hitClip   rect
-	hits      []hitItem
-	quitting  bool
+	scrollY      int32
+	maxScroll    int32
+	mouseX       int32
+	mouseY       int32
+	mouseInside  bool
+	mouseTracked bool
+	hoverTip     string
+	tipText      string
+	tipFade      float64
+	animActive   bool
+	animLast     time.Time
+	navPos       float64
+	navHover     [5]float64
+	botHover     [2]float64
+	viewEnter    float64
+	pulsePhase   float64
+	jobPctAnim   map[string]float64
+	hitClip      rect
+	hits         []hitItem
+	quitting     bool
 }
 
 var (
 	globalApp  *nativeApp
 	appFormats = defaultFormats()
+	navOrder   = []string{viewHome, viewQueue, viewBatch, viewLibrary, viewSettings}
 )
+
+func navIndex(view string) int {
+	for i, id := range navOrder {
+		if id == view {
+			return i
+		}
+	}
+	return 0
+}
+
+func easeOutCubic(t float64) float64 {
+	if t <= 0 {
+		return 0
+	}
+	if t >= 1 {
+		return 1
+	}
+	u := 1 - t
+	return 1 - u*u*u
+}
 
 func runNativeApp(engine *MediaEngine, settings *SettingsStore, version, serverAddr string, startHidden, justInstalled bool, onQuit func()) {
 	runtime.LockOSThread()
@@ -150,6 +185,10 @@ func runNativeApp(engine *MediaEngine, settings *SettingsStore, version, serverA
 		thumbsFlight: map[string]bool{},
 		thumbsFail:   map[string]time.Time{},
 		thumbClient:  &http.Client{Timeout: 8 * time.Second},
+		jobPctAnim:   map[string]float64{},
+		viewEnter:    0.0,
+		mouseX:       -1,
+		mouseY:       -1,
 	}
 	if data, err := embeddedAssets.ReadFile("assets/kon-icon.png"); err == nil {
 		app.konIcon = decodeDIBImage(data, 0x15, 0x14, 0x12)
@@ -386,12 +425,38 @@ func (a *nativeApp) showCtrl(hwnd uintptr, show bool, x, y, w, h int32) {
 	_, _, _ = procSetWindowPos.Call(hwnd, 0, uintptr(x), uintptr(y), uintptr(w), uintptr(h), 0x0004|0x0010|0x0040)
 }
 
-func (a *nativeApp) sidebarW() int32 { return a.px(64) }
-func (a *nativeApp) headerH() int32  { return a.px(54) }
+func (a *nativeApp) sidebarW() int32   { return a.px(74) }
+func (a *nativeApp) headerH() int32    { return a.px(54) }
+func (a *nativeApp) homeTopPad() int32 { return a.px(20) }
+func (a *nativeApp) viewTopPad() int32 { return a.px(22) }
+
+func (a *nativeApp) viewOffsetY() int32 {
+	if a.viewEnter >= 0.999 {
+		return 0
+	}
+	return int32((1.0 - easeOutCubic(a.viewEnter)) * float64(a.px(14)))
+}
+
+func (a *nativeApp) sidebarNavRect(i int, sb int32) rect {
+	bsz := a.px(42)
+	gap := a.px(14)
+	bx := (sb - bsz) / 2
+	y := a.headerH() + a.px(24) + int32(i)*(bsz+gap)
+	return rect{bx, y, bx + bsz, y + bsz}
+}
+
+func (a *nativeApp) sidebarBotRect(idx int, sb, h int32) rect {
+	bsz := a.px(42)
+	bx := (sb - bsz) / 2
+	if idx == 0 {
+		return rect{bx, h - a.px(108), bx + bsz, h - a.px(66)}
+	}
+	return rect{bx, h - a.px(56), bx + bsz, h - a.px(14)}
+}
 
 func (a *nativeApp) contentBounds(w int32) (sb, pad, cx, cw int32) {
 	sb = a.sidebarW()
-	pad = a.px(18)
+	pad = a.px(24)
 	cx = sb + pad
 	cw = w - sb - pad*2
 	if cw < a.px(160) {
@@ -426,8 +491,8 @@ func (a *nativeApp) homeQuickBarTop(startY int32) int32 {
 	if !ffReady {
 		y += a.px(44)
 	}
-	// Compact 4-tile status strip (px(48)) + gap (px(10))
-	y += a.px(48) + a.px(10)
+	// Compact 4-tile status strip (px(48)) + gap (px(12))
+	y += a.px(48) + a.px(12)
 	return y
 }
 
@@ -442,6 +507,7 @@ func (a *nativeApp) layoutControls() {
 
 	sb, pad, cx, cw := a.contentBounds(a.winW)
 	topH := a.headerH()
+	yOff := a.viewOffsetY()
 
 	// Top search bar (always visible on Home)
 	searchW := a.searchBarWidth(a.winW)
@@ -457,7 +523,7 @@ func (a *nativeApp) layoutControls() {
 
 	// Quick URL input bar inside Home
 	if a.view == viewHome {
-		qy := a.homeQuickBarTop(topH + a.px(14) - a.scrollY)
+		qy := a.homeQuickBarTop(topH + a.homeTopPad() + yOff - a.scrollY)
 		qw := cw - a.px(196)
 		editH := a.px(20)
 		if qy >= topH && qy+a.px(38) <= a.winH+a.px(4) && qw > a.px(100) {
@@ -469,9 +535,9 @@ func (a *nativeApp) layoutControls() {
 		a.showCtrl(a.editQuick, false, 0, 0, 0, 0)
 	}
 
-	// Batch multiline edit (inset inside er border at topH+28..topH+180)
+	// Batch multiline edit (inset inside er border)
 	if a.view == viewBatch {
-		by := topH + a.px(30) - a.scrollY
+		by := topH + a.viewTopPad() + a.px(14) + yOff - a.scrollY
 		if by >= topH && by < a.winH {
 			a.showCtrl(a.editBatch, true, cx+a.px(18), by, cw-a.px(36), a.px(148))
 		} else {
@@ -481,9 +547,9 @@ func (a *nativeApp) layoutControls() {
 		a.showCtrl(a.editBatch, false, 0, 0, 0, 0)
 	}
 
-	// Library filter edit (centered inside fr at x+w-262..x+w-46, topH+16..topH+48)
+	// Library filter edit (centered inside fr at x+w-262..x+w-46)
 	if a.view == viewLibrary {
-		fy := topH + a.px(16)
+		fy := topH + a.viewTopPad() + yOff
 		editH := a.px(20)
 		a.showCtrl(a.editLibFlt, true, cx+cw-a.px(252), fy+(a.px(32)-editH)/2, a.px(196), editH)
 	} else {
@@ -505,15 +571,163 @@ func maxI32(a, b int32) int32 {
 	return b
 }
 
+func (a *nativeApp) ensureAnim() {
+	if a.hwnd == 0 {
+		return
+	}
+	if !a.animActive {
+		a.animActive = true
+		a.animLast = time.Now()
+		_, _, _ = procSetTimer.Call(a.hwnd, timerAnim, 16, 0)
+	}
+}
+
+func (a *nativeApp) displayPct(jobID string, target float64) float64 {
+	if target < 0 {
+		target = 0
+	}
+	if target > 100 {
+		target = 100
+	}
+	if a.jobPctAnim == nil {
+		return target
+	}
+	v, ok := a.jobPctAnim[jobID]
+	if !ok {
+		a.jobPctAnim[jobID] = target
+		return target
+	}
+	return v
+}
+
+func (a *nativeApp) stepAnim() {
+	now := time.Now()
+	dt := now.Sub(a.animLast).Seconds()
+	a.animLast = now
+	if dt < 0.001 {
+		dt = 0.001
+	}
+	if dt > 0.05 {
+		dt = 0.05
+	}
+
+	busy := false
+	step := func(cur, target, speed float64) float64 {
+		k := 1.0 - math.Exp(-speed*dt)
+		next := cur + (target-cur)*k
+		if math.Abs(target-next) < 0.003 {
+			return target
+		}
+		busy = true
+		return next
+	}
+
+	// 1. Sliding active sidebar indicator & pill
+	targetNav := float64(navIndex(a.view))
+	a.navPos = step(a.navPos, targetNav, 16.0)
+
+	// 2. Smooth hover fade on sidebar nav icons
+	sb := a.sidebarW()
+	for i := range a.navHover {
+		want := 0.0
+		if a.mouseInside && ptInRect(a.mouseX, a.mouseY, a.sidebarNavRect(i, sb)) {
+			want = 1.0
+		}
+		a.navHover[i] = step(a.navHover[i], want, 15.0)
+	}
+
+	// 3. Smooth hover fade on bottom sidebar buttons (Downloads / Quit)
+	for i := range a.botHover {
+		want := 0.0
+		if a.mouseInside && ptInRect(a.mouseX, a.mouseY, a.sidebarBotRect(i, sb, a.winH)) {
+			want = 1.0
+		}
+		a.botHover[i] = step(a.botHover[i], want, 15.0)
+	}
+
+	// 4. View entrance glide
+	prevEnter := a.viewEnter
+	a.viewEnter = step(a.viewEnter, 1.0, 11.0)
+	viewMoved := a.viewEnter != prevEnter
+
+	// 5. Tooltip smooth fade & subtle rise
+	wantTip := 0.0
+	if a.hoverTip != "" {
+		a.tipText = a.hoverTip
+		wantTip = 1.0
+	}
+	a.tipFade = step(a.tipFade, wantTip, 16.0)
+	if a.tipFade <= 0.003 && a.hoverTip == "" {
+		a.tipText = ""
+	}
+
+	// 6. Smooth progress bar interpolation & active download pulse
+	jobs := a.engine.ListJobs()
+	hasActive := false
+	liveIDs := make(map[string]bool, len(jobs))
+	for _, j := range jobs {
+		liveIDs[j.ID] = true
+		if j.Status == StatusDownloading || j.Status == StatusMerging {
+			hasActive = true
+		}
+		target := j.Progress
+		if target < 0 {
+			target = 0
+		}
+		if target > 100 {
+			target = 100
+		}
+		cur, ok := a.jobPctAnim[j.ID]
+		if !ok {
+			a.jobPctAnim[j.ID] = target
+		} else if math.Abs(target-cur) > 0.05 {
+			k := 1.0 - math.Exp(-8.0*dt)
+			a.jobPctAnim[j.ID] = cur + (target-cur)*k
+			busy = true
+		} else {
+			a.jobPctAnim[j.ID] = target
+		}
+	}
+	for id := range a.jobPctAnim {
+		if !liveIDs[id] {
+			delete(a.jobPctAnim, id)
+		}
+	}
+	if hasActive {
+		a.pulsePhase += dt * 3.6
+		if a.pulsePhase > math.Pi*2 {
+			a.pulsePhase -= math.Pi * 2
+		}
+		busy = true
+	} else if a.pulsePhase != 0 {
+		a.pulsePhase = 0
+	}
+
+	if viewMoved {
+		a.layoutControls()
+	}
+	a.invalidate()
+
+	if !busy {
+		a.animActive = false
+		_, _, _ = procKillTimer.Call(a.hwnd, timerAnim)
+	}
+}
+
 func (a *nativeApp) setView(v string) {
 	a.mu.Lock()
+	changed := a.view != v
 	a.view = v
 	a.scrollY = 0
 	a.mu.Unlock()
+	if changed {
+		a.viewEnter = 0.0
+	}
 	if v == viewLibrary {
 		a.refreshLibraryAsync()
 	}
 	a.layoutControls()
+	a.ensureAnim()
 	a.invalidate()
 }
 
@@ -1105,8 +1319,18 @@ func nativeWndProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 		return 0
 
 	case wmTimer:
+		if wp == timerAnim {
+			a.stepAnim()
+			return 0
+		}
 		if wp == timerRefresh {
 			a.updateTrayTip()
+			for _, j := range a.engine.ListJobs() {
+				if j.Status == StatusDownloading || j.Status == StatusMerging {
+					a.ensureAnim()
+					break
+				}
+			}
 			a.invalidate()
 		}
 		return 0
@@ -1114,6 +1338,7 @@ func nativeWndProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 	case wmAppRefresh, wmAppSearchOK, wmAppBatchOK, wmAppLibOK, wmAppToast, wmAppThumb:
 		a.updateTrayTip()
 		a.layoutControls()
+		a.ensureAnim()
 		a.invalidate()
 		return 0
 
@@ -1137,6 +1362,11 @@ func nativeWndProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 	case wmMouseMove:
 		a.mouseX = int32(int16(uint16(lp & 0xFFFF)))
 		a.mouseY = int32(int16(uint16((lp >> 16) & 0xFFFF)))
+		a.mouseInside = true
+		if !a.mouseTracked {
+			trackMouseLeave(hwnd)
+			a.mouseTracked = true
+		}
 		cursorID := uintptr(idcArrow)
 		newTip := ""
 		for i := len(a.hits) - 1; i >= 0; i-- {
@@ -1153,8 +1383,21 @@ func nativeWndProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 		_, _, _ = procSetCursor.Call(cur)
 		if newTip != a.hoverTip {
 			a.hoverTip = newTip
-			a.invalidate()
+			if newTip != "" {
+				a.tipText = newTip
+			}
 		}
+		a.ensureAnim()
+		a.invalidate()
+		return 0
+
+	case wmMouseLeave:
+		a.mouseInside = false
+		a.mouseTracked = false
+		a.mouseX = -1
+		a.mouseY = -1
+		a.hoverTip = ""
+		a.ensureAnim()
 		return 0
 
 	case wmLButtonDown:
@@ -1343,6 +1586,7 @@ func (a *nativeApp) paint() {
 
 	sb, _, cx, cw := a.contentBounds(w)
 	topH := a.headerH()
+	yOff := a.viewOffsetY()
 
 	// Clip scrollable content hitboxes strictly to the content viewport so scrolled items
 	// never steal hover tooltips or clicks over the top header or sidebar rail.
@@ -1350,17 +1594,17 @@ func (a *nativeApp) paint() {
 	var totalH int32
 	switch a.view {
 	case viewHome:
-		totalH = a.paintHome(memDC, cx, topH+a.px(14)-a.scrollY, cw)
+		totalH = a.paintHome(memDC, cx, topH+a.homeTopPad()+yOff-a.scrollY, cw)
 	case viewQueue:
-		totalH = a.paintQueue(memDC, cx, topH+a.px(16)-a.scrollY, cw)
+		totalH = a.paintQueue(memDC, cx, topH+a.viewTopPad()+yOff-a.scrollY, cw)
 	case viewBatch:
-		totalH = a.paintBatch(memDC, cx, topH+a.px(16)-a.scrollY, cw)
+		totalH = a.paintBatch(memDC, cx, topH+a.viewTopPad()+yOff-a.scrollY, cw)
 	case viewLibrary:
-		totalH = a.paintLibrary(memDC, cx, topH+a.px(16)-a.scrollY, cw)
+		totalH = a.paintLibrary(memDC, cx, topH+a.viewTopPad()+yOff-a.scrollY, cw)
 	case viewSettings:
-		totalH = a.paintSettings(memDC, cx, topH+a.px(16)-a.scrollY, cw)
+		totalH = a.paintSettings(memDC, cx, topH+a.viewTopPad()+yOff-a.scrollY, cw)
 	}
-	viewH := h - topH - a.px(18)
+	viewH := h - topH - a.px(22)
 	if totalH > viewH {
 		a.maxScroll = totalH - viewH
 		if a.scrollY > a.maxScroll {
@@ -1379,7 +1623,7 @@ func (a *nativeApp) paint() {
 	fillSolidRect(memDC, rect{sb, topH - 1, w, topH}, colBorder)
 	a.paintTopbar(memDC, sb, topH, w)
 
-	// Fixed sleek 64px icon-only rail
+	// Fixed sleek 74px icon-only rail with generous breathing room & smooth animations
 	fillSolidRect(memDC, rect{0, 0, sb, h}, colBar)
 	fillSolidRect(memDC, rect{sb - 1, 0, sb, h}, colBorder)
 	a.paintSidebar(memDC, sb, h)
@@ -1403,28 +1647,33 @@ func (a *nativeApp) paint() {
 		drawTextRect(memDC, a.fontSmall, toast, rect{tr.Left + a.px(12), tr.Top, tr.Right - a.px(12), tr.Bottom}, colText, dtCenter|dtVCenter|dtSingleLine|dtEndEllip)
 	}
 
-	// Subtle hover tooltip pill (only while hovering an icon-only button)
-	if a.hoverTip != "" {
-		tw := a.px(int32(len(a.hoverTip)*7 + 18))
+	// Smoothly fading & gently rising tooltip pill (only on icon-only buttons)
+	if a.tipText != "" && a.tipFade > 0.04 {
+		alpha := easeOutCubic(a.tipFade)
+		tw := a.px(int32(len(a.tipText)*7 + 18))
 		tx := a.mouseX + a.px(14)
-		ty := a.mouseY + a.px(16)
+		rise := int32((1.0 - alpha) * float64(a.px(5)))
+		ty := a.mouseY + a.px(16) + rise
 		if tx+tw > w-a.px(8) {
 			tx = w - tw - a.px(8)
 		}
 		if ty+a.px(26) > h-a.px(8) {
-			ty = a.mouseY - a.px(30)
+			ty = a.mouseY - a.px(30) - rise
 		}
 		tr := rect{tx, ty, tx + tw, ty + a.px(24)}
-		drawRoundBox(memDC, tr, a.px(6), colSurface, colBorderH)
-		drawTextRect(memDC, a.fontSmall, a.hoverTip, tr, colText, dtCenter|dtVCenter|dtSingleLine)
+		bg := lerpColor(colBG, colSurface, alpha)
+		bdr := lerpColor(colBG, colBorderH, alpha)
+		txt := lerpColor(colBG, colText, alpha)
+		drawRoundBox(memDC, tr, a.px(6), bg, bdr)
+		drawTextRect(memDC, a.fontSmall, a.tipText, tr, txt, dtCenter|dtVCenter|dtSingleLine)
 	}
 
 	_, _, _ = procBitBlt.Call(hdcWin, 0, 0, uintptr(w), uintptr(h), memDC, 0, 0, srccopy)
 }
 
 func (a *nativeApp) paintSidebar(hdc uintptr, sb, h int32) {
-	// Top KON Media mark icon only (zero text!)
-	iconSz := a.px(32)
+	// Top KON Media mark icon only (centered with generous horizontal breathing room)
+	iconSz := a.px(34)
 	ix := (sb - iconSz) / 2
 	iy := (a.headerH() - iconSz) / 2
 	if a.konIcon != nil {
@@ -1434,7 +1683,7 @@ func (a *nativeApp) paintSidebar(hdc uintptr, sb, h int32) {
 		a.clearSearchMode()
 		a.setView(viewHome)
 	})
-	fillSolidRect(hdc, rect{a.px(12), a.headerH() - 1, sb - a.px(12), a.headerH()}, colBorder)
+	fillSolidRect(hdc, rect{a.px(16), a.headerH() - 1, sb - a.px(16), a.headerH()}, colBorder)
 
 	jobs := a.engine.ListJobs()
 	var activeCnt, pausedCnt int
@@ -1458,29 +1707,46 @@ func (a *nativeApp) paintSidebar(hdc uintptr, sb, h int32) {
 		{viewSettings, "settings", "Settings", "", false},
 	}
 
-	y := a.headerH() + a.px(14)
+	// Gliding active pill background & rounded inset vermilion indicator bar
 	bsz := a.px(42)
+	gap := a.px(14)
 	bx := (sb - bsz) / 2
-	for _, it := range navItems {
-		r := rect{bx, y, bx + bsz, y + bsz}
+	yStart := a.headerH() + a.px(24)
+	stepY := float64(bsz + gap)
+	pillY := yStart + int32(a.navPos*stepY+0.5)
+	pillRect := rect{bx, pillY, bx + bsz, pillY + bsz}
+	drawRoundBox(hdc, pillRect, a.px(11), colAlt, colBorder)
+
+	indInset := a.px(9)
+	indL := a.px(5)
+	indR := indL + a.px(3)
+	drawRoundSolid(hdc, rect{indL, pillRect.Top + indInset, indR, pillRect.Bottom - indInset}, a.px(3), colAccent)
+
+	for i, it := range navItems {
+		r := a.sidebarNavRect(i, sb)
 		active := a.view == it.id
-		hovered := ptInRect(a.mouseX, a.mouseY, r)
-		ic := uintptr(colMuted)
+		hv := a.navHover[i]
+		ic := lerpColor(colMuted, colText, hv)
+		if !active && hv > 0.02 {
+			hFill := lerpColor(colBar, colSurface, hv)
+			drawRoundSolid(hdc, r, a.px(11), hFill)
+		}
 		if active {
-			drawRoundBox(hdc, r, a.px(10), colAlt, colBorder)
-			fillSolidRect(hdc, rect{1, r.Top + a.px(9), a.px(3) + 1, r.Bottom - a.px(9)}, colAccent)
-			ic = colText
-		} else if hovered {
-			drawRoundBox(hdc, r, a.px(10), colSurface, colSurface)
 			ic = colText
 		}
-		drawIcon(hdc, it.icon, rect{r.Left + a.px(10), r.Top + a.px(10), r.Right - a.px(10), r.Bottom - a.px(10)}, ic, a.stroke())
+		// Subtle hover lift (up to 1px on hover while keeping icons razor-sharp)
+		lift := int32(0)
+		if !active && hv > 0.55 {
+			lift = a.px(1)
+		}
+		drawIcon(hdc, it.icon, rect{r.Left + a.px(10), r.Top + a.px(10) - lift, r.Right - a.px(10), r.Bottom - a.px(10) - lift}, ic, a.stroke())
 		if it.badge != "" {
 			bc := uintptr(colBorderH)
 			if it.live {
-				bc = colAccent
+				pulse := 0.5 + 0.5*math.Sin(a.pulsePhase)
+				bc = lerpColor(colAccBdr, colAccent, 0.72+0.28*pulse)
 			}
-			br := rect{r.Right - a.px(16), r.Top - a.px(2), r.Right + a.px(2), r.Top + a.px(14)}
+			br := rect{r.Right - a.px(16), r.Top - a.px(3), r.Right + a.px(3), r.Top + a.px(14)}
 			drawRoundBox(hdc, br, a.px(8), bc, colBar)
 			drawTextRect(hdc, a.fontMonoS, it.badge, br, colText, dtCenter|dtVCenter|dtSingleLine)
 		}
@@ -1492,10 +1758,9 @@ func (a *nativeApp) paintSidebar(hdc uintptr, sb, h int32) {
 			}
 			a.setView(id)
 		})
-		y += bsz + a.px(8)
 	}
 
-	// Bottom: 3 compact status LED dots + Folder icon + Quit icon (zero text!)
+	// Bottom: breathing status LED dots + generously spaced Downloads & Quit buttons
 	_, _, ready, ffReady, _, _, _ := a.engine.EngineState()
 	ytCol := uintptr(colWarning)
 	if ready {
@@ -1505,16 +1770,34 @@ func (a *nativeApp) paintSidebar(hdc uintptr, sb, h int32) {
 	if ffReady {
 		ffCol = colSuccess
 	}
-	ledY := h - a.px(110)
+	srvCol := uintptr(colSuccess)
+	if activeCnt > 0 {
+		pulse := 0.5 + 0.5*math.Sin(a.pulsePhase)
+		srvCol = lerpColor(colBar, colSuccess, 0.45+0.55*pulse)
+	}
+	ledY := h - a.px(126)
 	drawCircle(hdc, sb/2-a.px(12), ledY, a.px(3), ytCol)
 	drawCircle(hdc, sb/2, ledY, a.px(3), ffCol)
-	drawCircle(hdc, sb/2+a.px(12), ledY, a.px(3), colSuccess)
-	a.addHit(rect{a.px(10), ledY - a.px(8), sb - a.px(10), ledY + a.px(8)}, "yt-dlp · FFmpeg · Server", func() { a.setView(viewSettings) })
+	drawCircle(hdc, sb/2+a.px(12), ledY, a.px(3), srvCol)
+	a.addHit(rect{a.px(12), ledY - a.px(10), sb - a.px(12), ledY + a.px(10)}, "yt-dlp · FFmpeg · Server", func() { a.setView(viewSettings) })
 
-	a.drawIconBtn(hdc, rect{bx, h - a.px(96), bx + bsz, h - a.px(56)}, "folder", "ghost", "Downloads", func() {
+	// Animated Downloads button
+	rDL := a.sidebarBotRect(0, sb, h)
+	if a.botHover[0] > 0.02 {
+		drawRoundSolid(hdc, rDL, a.px(10), lerpColor(colBar, colAlt, a.botHover[0]))
+	}
+	drawIcon(hdc, "folder", rect{rDL.Left + a.px(10), rDL.Top + a.px(10), rDL.Right - a.px(10), rDL.Bottom - a.px(10)}, lerpColor(colMuted, colText, a.botHover[0]), a.stroke())
+	a.addHit(rDL, "Downloads", func() {
 		_ = revealInExplorer(a.engine.GetDownloadDir(), false)
 	})
-	a.drawIconBtn(hdc, rect{bx, h - a.px(50), bx + bsz, h - a.px(10)}, "power", "ghost", "Quit", func() {
+
+	// Animated Quit button (subtle vermilion warmth on hover)
+	rQuit := a.sidebarBotRect(1, sb, h)
+	if a.botHover[1] > 0.02 {
+		drawRoundSolid(hdc, rQuit, a.px(10), lerpColor(colBar, colAccSoft, a.botHover[1]))
+	}
+	drawIcon(hdc, "power", rect{rQuit.Left + a.px(10), rQuit.Top + a.px(10), rQuit.Right - a.px(10), rQuit.Bottom - a.px(10)}, lerpColor(colMuted, colAccent, a.botHover[1]), a.stroke())
+	a.addHit(rQuit, "Quit", func() {
 		a.requestQuit()
 	})
 }
@@ -1716,7 +1999,7 @@ func (a *nativeApp) paintHome(hdc uintptr, x, y, w int32) int32 {
 		tgt := t.target
 		a.addHit(tr, "", func() { a.setView(tgt) })
 	}
-	y += sh + a.px(10)
+	y += sh + a.px(12)
 
 	// 2. Compact Quick Grab bar (URL + format + Watch icon + Download icon)
 	qw := w - a.px(196)
@@ -1853,7 +2136,7 @@ func (a *nativeApp) paintHome(hdc uintptr, x, y, w int32) int32 {
 				drawTextRect(hdc, a.fontBold, j.Title, rect{tx, rr.Top + a.px(8), rr.Right - a.px(94), rr.Top + a.px(28)}, colText, dtVCenter|dtSingleLine|dtEndEllip)
 				drawTextRect(hdc, a.fontMonoS, stLabel, rect{tx, rr.Top + a.px(28), rr.Right - a.px(94), rr.Top + a.px(44)}, stCol, dtVCenter|dtSingleLine|dtEndEllip)
 
-				pct := j.Progress
+				pct := a.displayPct(j.ID, j.Progress)
 				if pct < 0 {
 					pct = 0
 				}
@@ -2224,7 +2507,7 @@ func (a *nativeApp) paintQueue(hdc uintptr, x, y, w int32) int32 {
 				})
 			}
 
-			pct := j.Progress
+			pct := a.displayPct(j.ID, j.Progress)
 			if pct < 0 {
 				pct = 0
 			}
