@@ -83,14 +83,13 @@ func openAppWindow(url string) {
 			continue
 		}
 		if _, err := os.Stat(bin); err == nil {
-			cmd := exec.Command(bin, "--app="+url, "--window-size=1180,780")
+			cmd := exec.Command(bin, "--app="+url, "--window-size=1280,820")
 			hideWindow(cmd)
 			if err := cmd.Start(); err == nil {
 				return
 			}
 		}
 	}
-	// Fallback to Windows default browser
 	cmd := exec.Command("rundll32", "url.dll,FileProtocolHandler", url)
 	hideWindow(cmd)
 	_ = cmd.Start()
@@ -104,6 +103,18 @@ func revealInExplorer(targetPath string, isFile bool) error {
 		cmd = exec.Command("explorer.exe", targetPath)
 	}
 	return cmd.Start()
+}
+
+func pickFolderDialog(initial string) (string, error) {
+	safeInit := strings.ReplaceAll(initial, "'", "''")
+	script := fmt.Sprintf(`Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.FolderBrowserDialog; $f.Description = 'Choose KON Media downloads folder'; $f.ShowNewFolderButton = $true; if (Test-Path '%s') { $f.SelectedPath = '%s' }; if ($f.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Write($f.SelectedPath) }`, safeInit, safeInit)
+	cmd := exec.Command("powershell", "-NoProfile", "-STA", "-WindowStyle", "Hidden", "-Command", script)
+	hideWindow(cmd)
+	out, err := cmd.Output()
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(out)), nil
 }
 
 func defaultPaths() (dataDir string, downloadDir string) {

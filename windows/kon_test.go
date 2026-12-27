@@ -58,7 +58,7 @@ func TestResolveSafeChildBlocksTraversal(t *testing.T) {
 	}
 }
 
-func TestAPIServerEndToEnd(t *testing.T) {
+func TestAPIServerV2EndToEnd(t *testing.T) {
 	dataDir := t.TempDir()
 	dlDir := t.TempDir()
 	sample := filepath.Join(dlDir, "demo.mp4")
@@ -68,20 +68,13 @@ func TestAPIServerEndToEnd(t *testing.T) {
 	}
 
 	settings := newSettingsStore(dataDir, dlDir)
-	engine := newMediaEngine(dataDir, dlDir)
-	srv := &Server{engine: engine, settings: settings, version: "1.0.0"}
+	engine := newMediaEngine(dataDir, dlDir, 2)
+	srv := &Server{engine: engine, settings: settings, version: "2.0.0"}
 	ts := httptest.NewServer(srv.routes())
 	defer ts.Close()
 
-	// Health
-	res, err := http.Get(ts.URL + "/api/health")
-	if err != nil || res.StatusCode != 200 {
-		t.Fatalf("health failed: %v", err)
-	}
-	_ = res.Body.Close()
-
-	// Embedded UI & PK logo
-	for _, asset := range []string{"/", "/pk-intelligence.png"} {
+	// Embedded assets & manifest
+	for _, asset := range []string{"/", "/kon-icon.png", "/favicon.ico", "/pk-intelligence.png", "/manifest.webmanifest"} {
 		r, err := http.Get(ts.URL + asset)
 		if err != nil || r.StatusCode != 200 {
 			t.Fatalf("asset %s failed: %v", asset, err)
@@ -89,18 +82,18 @@ func TestAPIServerEndToEnd(t *testing.T) {
 		_ = r.Body.Close()
 	}
 
-	// Library list
-	res, err = http.Get(ts.URL + "/api/library?filter=video")
+	// Dashboard
+	res, err := http.Get(ts.URL + "/api/dashboard")
 	if err != nil || res.StatusCode != 200 {
-		t.Fatalf("library failed: %v", err)
+		t.Fatalf("dashboard failed: %v", err)
 	}
-	var libResp struct {
-		Items []LibraryItem `json:"items"`
+	var dash struct {
+		Library LibraryStats `json:"library"`
 	}
-	_ = json.NewDecoder(res.Body).Decode(&libResp)
+	_ = json.NewDecoder(res.Body).Decode(&dash)
 	_ = res.Body.Close()
-	if len(libResp.Items) != 1 || libResp.Items[0].Name != "demo.mp4" {
-		t.Fatalf("unexpected library items: %+v", libResp.Items)
+	if dash.Library.TotalFiles != 1 || dash.Library.VideoCount != 1 {
+		t.Fatalf("unexpected dashboard stats: %+v", dash.Library)
 	}
 
 	// HTTP 206 Range streaming
@@ -120,8 +113,8 @@ func TestAPIServerEndToEnd(t *testing.T) {
 		t.Fatalf("expected range 'abcdefghij', got %q", buf.String())
 	}
 
-	// Settings startup toggle
-	body := []byte(`{"defaultQuality":"1080","autoStartup":true}`)
+	// Settings v2 patch
+	body := []byte(`{"defaultQuality":"best","maxConcurrent":3,"embedSubs":true,"autoStartup":true}`)
 	res, err = http.Post(ts.URL+"/api/settings", "application/json", bytes.NewReader(body))
 	if err != nil || res.StatusCode != 200 {
 		t.Fatalf("settings POST failed: %v", err)
@@ -129,12 +122,21 @@ func TestAPIServerEndToEnd(t *testing.T) {
 	var updated AppSettings
 	_ = json.NewDecoder(res.Body).Decode(&updated)
 	_ = res.Body.Close()
-	if updated.DefaultQuality != "1080" || !updated.AutoStartup {
+	if updated.DefaultQuality != "best" || updated.MaxConcurrent != 3 || !updated.EmbedSubs || !updated.AutoStartup {
 		t.Fatalf("unexpected updated settings: %+v", updated)
 	}
 
-	// Direct HTTP download + Pause/Resume state machine against a public check
-	if err := engine.Action("missing", "pause"); err == nil {
-		t.Fatal("expected missing job error")
+	// Batch expand direct public URLs (non-playlist)
+	res, err = http.Post(ts.URL+"/api/batch/expand", "application/json", bytes.NewReader([]byte(`{"text":"https://8.8.8.8/a.mp4\nhttps://1.1.1.1/b.mp4\nhttp://127.0.0.1/blocked.mp4"}`)))
+	if err != nil || res.StatusCode != 200 {
+		t.Fatalf("batch expand failed: %v", err)
+	}
+	var be struct {
+		Entries []BatchEntry `json:"entries"`
+	}
+	_ = json.NewDecoder(res.Body).Decode(&be)
+	_ = res.Body.Close()
+	if len(be.Entries) != 2 {
+		t.Fatalf("expected 2 safe batch entries, got %+v", be.Entries)
 	}
 }

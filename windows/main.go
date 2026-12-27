@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"net"
@@ -9,7 +10,7 @@ import (
 	"time"
 )
 
-const appVersion = "1.0.0"
+const appVersion = "2.0.0"
 
 func isInstanceRunning(port int) bool {
 	client := &http.Client{Timeout: 600 * time.Millisecond}
@@ -48,7 +49,6 @@ func main() {
 
 	appURL := fmt.Sprintf("http://127.0.0.1:%d", *port)
 
-	// If already running (e.g. launched at Windows startup), just open the window and exit.
 	if isInstanceRunning(*port) {
 		if !*background && !*noBrowser {
 			openAppWindow(appURL)
@@ -61,17 +61,28 @@ func main() {
 	_ = os.MkdirAll(downloadDir, 0o755)
 
 	settings := newSettingsStore(dataDir, downloadDir)
-	engine := newMediaEngine(dataDir, settings.Get().DownloadDir)
+	st := settings.Get()
+	engine := newMediaEngine(dataDir, st.DownloadDir, st.MaxConcurrent)
+
+	var httpServer *http.Server
 	srv := &Server{
 		engine:   engine,
 		settings: settings,
 		version:  appVersion,
+		onQuit: func() {
+			time.Sleep(150 * time.Millisecond)
+			if httpServer != nil {
+				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				defer cancel()
+				_ = httpServer.Shutdown(ctx)
+			}
+			os.Exit(0)
+		},
 	}
 
 	addr := fmt.Sprintf("127.0.0.1:%d", *port)
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
-		// Fall back to an ephemeral loopback port if 8899 is occupied by another app.
 		ln, err = net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "failed to bind loopback port: %v\n", err)
@@ -80,7 +91,7 @@ func main() {
 		appURL = fmt.Sprintf("http://%s", ln.Addr().String())
 	}
 
-	httpServer := &http.Server{
+	httpServer = &http.Server{
 		Handler:           srv.routes(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}

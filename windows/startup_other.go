@@ -3,6 +3,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -44,6 +45,10 @@ func openAppWindow(_ string) {}
 
 func revealInExplorer(_ string, _ bool) error {
 	return nil
+}
+
+func pickFolderDialog(_ string) (string, error) {
+	return "", errors.New("native folder picker is available on Windows")
 }
 
 func defaultPaths() (dataDir string, downloadDir string) {

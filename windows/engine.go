@@ -1,6 +1,7 @@
 package main
 
 import (
+	"archive/zip"
 	"bufio"
 	"bytes"
 	"context"
@@ -16,6 +17,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -71,40 +73,67 @@ type DownloadJob struct {
 	Status       DownloadStatus `json:"status"`
 	Progress     float64        `json:"progress"`
 	SpeedText    string         `json:"speedText"`
+	SpeedBPS     int64          `json:"speedBps"`
 	EtaText      string         `json:"etaText"`
 	OutputName   string         `json:"outputName,omitempty"`
 	Error        string         `json:"error,omitempty"`
+	EmbedThumb   bool           `json:"embedThumb"`
+	EmbedSubs    bool           `json:"embedSubs"`
 	CreatedAt    int64          `json:"createdAt"`
 }
 
 type LibraryItem struct {
-	Name        string `json:"name"`
-	Ext         string `json:"ext"`
-	IsVideo     bool   `json:"isVideo"`
-	SizeBytes   int64  `json:"sizeBytes"`
-	ModifiedAt  int64  `json:"modifiedAt"`
-	StreamURL   string `json:"streamUrl"`
+	Name       string `json:"name"`
+	Ext        string `json:"ext"`
+	IsVideo    bool   `json:"isVideo"`
+	SizeBytes  int64  `json:"sizeBytes"`
+	ModifiedAt int64  `json:"modifiedAt"`
+	StreamURL  string `json:"streamUrl"`
+}
+
+type LibraryStats struct {
+	TotalFiles int           `json:"totalFiles"`
+	TotalBytes int64         `json:"totalBytes"`
+	VideoCount int           `json:"videoCount"`
+	AudioCount int           `json:"audioCount"`
+	Recent     []LibraryItem `json:"recent"`
+}
+
+type BatchEntry struct {
+	URL         string `json:"url"`
+	Title       string `json:"title"`
+	DurationSec int64  `json:"durationSec"`
+	Thumbnail   string `json:"thumbnail"`
 }
 
 var (
-	ytIDRe       = regexp.MustCompile(`^[A-Za-z0-9_-]{11}$`)
-	pctRe        = regexp.MustCompile(`(\d+(?:\.\d+)?)%`)
-	speedRe      = regexp.MustCompile(`(?i)\bat\s+([0-9.]+\s*[KMGTP]?i?B/s)`)
-	etaRe        = regexp.MustCompile(`(?i)\bETA\s+(\d+:\d+(?::\d+)?)`)
-	directExts   = map[string]bool{"mp4": true, "webm": true, "mkv": true, "mov": true, "mp3": true, "m4a": true, "wav": true, "ogg": true, "flac": true, "aac": true}
-	videoExts    = map[string]bool{".mp4": true, ".webm": true, ".mkv": true, ".mov": true, ".m4v": true, ".avi": true}
-	audioExts    = map[string]bool{".mp3": true, ".m4a": true, ".wav": true, ".ogg": true, ".flac": true, ".aac": true, ".opus": true}
+	ytIDRe     = regexp.MustCompile(`^[A-Za-z0-9_-]{11}$`)
+	pctRe      = regexp.MustCompile(`(\d+(?:\.\d+)?)%`)
+	speedRe    = regexp.MustCompile(`(?i)\bat\s+([0-9.]+)\s*([KMGTP]?)(i?)B/s`)
+	etaRe      = regexp.MustCompile(`(?i)\bETA\s+(\d+:\d+(?::\d+)?)`)
+	directExts = map[string]bool{"mp4": true, "webm": true, "mkv": true, "mov": true, "mp3": true, "m4a": true, "wav": true, "ogg": true, "flac": true, "aac": true}
+	videoExts  = map[string]bool{".mp4": true, ".webm": true, ".mkv": true, ".mov": true, ".m4v": true, ".avi": true}
+	audioExts  = map[string]bool{".mp3": true, ".m4a": true, ".wav": true, ".ogg": true, ".flac": true, ".aac": true, ".opus": true}
 )
 
 func defaultFormats() []FormatOption {
 	return []FormatOption{
+		{ID: "best", Label: "4K / Best MP4", Ext: "mp4", IsAudio: false, FormatSelector: "bestvideo[vcodec^=avc1]+bestaudio[acodec^=mp4a]/bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best[ext=mp4]/best"},
 		{ID: "1080", Label: "1080p MP4", Ext: "mp4", IsAudio: false, FormatSelector: "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=1080]+bestaudio/best[height<=1080][ext=mp4]/best[height<=1080]/best"},
 		{ID: "720", Label: "720p MP4", Ext: "mp4", IsAudio: false, FormatSelector: "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=720]+bestaudio/best[height<=720][ext=mp4]/best[height<=720]/best"},
 		{ID: "480", Label: "480p MP4", Ext: "mp4", IsAudio: false, FormatSelector: "bestvideo[height<=480][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=480]+bestaudio/best[height<=480][ext=mp4]/best[height<=480]/best"},
-		{ID: "best", Label: "Best MP4", Ext: "mp4", IsAudio: false, FormatSelector: "bestvideo[vcodec^=avc1]+bestaudio[acodec^=mp4a]/bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best[ext=mp4]/best"},
-		{ID: "audio_mp3", Label: "Audio MP3", Ext: "mp3", IsAudio: true, FormatSelector: "bestaudio/best"},
-		{ID: "audio_m4a", Label: "Audio M4A", Ext: "m4a", IsAudio: true, FormatSelector: "bestaudio[ext=m4a]/bestaudio/best"},
+		{ID: "audio_mp3", Label: "MP3 320k", Ext: "mp3", IsAudio: true, FormatSelector: "bestaudio/best"},
+		{ID: "audio_m4a", Label: "M4A Audio", Ext: "m4a", IsAudio: true, FormatSelector: "bestaudio[ext=m4a]/bestaudio/best"},
 	}
+}
+
+func formatByID(id string) FormatOption {
+	for _, f := range defaultFormats() {
+		if f.ID == id {
+			return f
+		}
+	}
+	return defaultFormats()[1]
 }
 
 type activeHandle struct {
@@ -119,6 +148,7 @@ type MediaEngine struct {
 	binDir      string
 	downloadDir string
 	tmpRoot     string
+	historyPath string
 
 	mu            sync.RWMutex
 	jobs          []*DownloadJob
@@ -128,12 +158,15 @@ type MediaEngine struct {
 	maxWorkers    int
 	engineVersion string
 	engineStatus  string
+	ffmpegStatus  string
+	ffmpegPct     int
+	ffmpegBusy    bool
 	updateMu      sync.Mutex
+	ffmpegMu      sync.Mutex
 
 	searchCacheMu sync.Mutex
 	searchCache   map[string]cachedSearch
 	httpClient    *http.Client
-	queueCh       chan struct{}
 }
 
 type cachedSearch struct {
@@ -141,30 +174,111 @@ type cachedSearch struct {
 	results []SearchResult
 }
 
-func newMediaEngine(dataDir, downloadDir string) *MediaEngine {
+func newMediaEngine(dataDir, downloadDir string, maxWorkers int) *MediaEngine {
 	binDir := filepath.Join(dataDir, "bin")
 	tmpRoot := filepath.Join(dataDir, "tmp")
 	_ = os.MkdirAll(binDir, 0o755)
 	_ = os.MkdirAll(downloadDir, 0o755)
 	_ = os.MkdirAll(tmpRoot, 0o755)
+	if maxWorkers < 1 || maxWorkers > 4 {
+		maxWorkers = 2
+	}
 
 	e := &MediaEngine{
-		dataDir:     dataDir,
-		binDir:      binDir,
-		downloadDir: downloadDir,
-		tmpRoot:     tmpRoot,
-		handles:     make(map[string]*activeHandle),
-		runningIDs:  make(map[string]bool),
-		maxWorkers:  2,
+		dataDir:      dataDir,
+		binDir:       binDir,
+		downloadDir:  downloadDir,
+		tmpRoot:      tmpRoot,
+		historyPath:  filepath.Join(dataDir, "history.json"),
+		handles:      make(map[string]*activeHandle),
+		runningIDs:   make(map[string]bool),
+		maxWorkers:   maxWorkers,
 		engineStatus: "Checking",
-		searchCache: make(map[string]cachedSearch),
-		httpClient: &http.Client{
-			Timeout: 12 * time.Second,
-		},
-		queueCh: make(chan struct{}, 8),
+		ffmpegStatus: "Missing",
+		searchCache:  make(map[string]cachedSearch),
+		httpClient:   &http.Client{Timeout: 12 * time.Second},
 	}
+	e.loadHistory()
 	go e.initEngineStatus()
 	return e
+}
+
+func (e *MediaEngine) SetDownloadDir(dir string) {
+	if strings.TrimSpace(dir) == "" {
+		return
+	}
+	e.mu.Lock()
+	e.downloadDir = dir
+	e.mu.Unlock()
+	_ = os.MkdirAll(dir, 0o755)
+}
+
+func (e *MediaEngine) GetDownloadDir() string {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.downloadDir
+}
+
+func (e *MediaEngine) SetMaxWorkers(n int) {
+	if n < 1 {
+		n = 1
+	}
+	if n > 4 {
+		n = 4
+	}
+	e.mu.Lock()
+	e.maxWorkers = n
+	e.mu.Unlock()
+	e.startWorkers()
+}
+
+func (e *MediaEngine) loadHistory() {
+	raw, err := os.ReadFile(e.historyPath)
+	if err != nil {
+		return
+	}
+	var saved []DownloadJob
+	if json.Unmarshal(raw, &saved) != nil {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for i := range saved {
+		j := saved[i]
+		// Reset previously in-flight jobs to paused/failed gracefully after restart
+		if j.Status == StatusDownloading || j.Status == StatusMerging || j.Status == StatusQueued {
+			j.Status = StatusPaused
+			j.SpeedText = ""
+			j.SpeedBPS = 0
+			j.EtaText = ""
+		}
+		cp := j
+		e.jobs = append(e.jobs, &cp)
+	}
+}
+
+func (e *MediaEngine) saveHistory() {
+	e.mu.RLock()
+	limit := len(e.jobs)
+	if limit > 80 {
+		limit = 80
+	}
+	snapshot := make([]DownloadJob, limit)
+	for i := 0; i < limit; i++ {
+		snapshot[i] = *e.jobs[i]
+	}
+	e.mu.RUnlock()
+	data, err := json.MarshalIndent(snapshot, "", "  ")
+	if err != nil {
+		return
+	}
+	tmp := e.historyPath + ".tmp"
+	if os.WriteFile(tmp, data, 0o600) == nil {
+		if os.Rename(tmp, e.historyPath) != nil {
+			_ = os.Remove(tmp)
+			_ = os.WriteFile(e.historyPath, data, 0o600)
+		}
+	}
 }
 
 func (e *MediaEngine) ytdlpPath() string {
@@ -179,8 +293,12 @@ func (e *MediaEngine) ytdlpPath() string {
 }
 
 func (e *MediaEngine) ffmpegDir() string {
-	local := filepath.Join(e.binDir, "ffmpeg.exe")
-	if _, err := os.Stat(local); err == nil {
+	exeName := "ffmpeg"
+	if runtime.GOOS == "windows" {
+		exeName = "ffmpeg.exe"
+	}
+	local := filepath.Join(e.binDir, exeName)
+	if fi, err := os.Stat(local); err == nil && fi.Size() > 500_000 {
 		return e.binDir
 	}
 	if p, err := exec.LookPath("ffmpeg"); err == nil {
@@ -190,6 +308,15 @@ func (e *MediaEngine) ffmpegDir() string {
 }
 
 func (e *MediaEngine) initEngineStatus() {
+	hasFF := e.ffmpegDir() != ""
+	e.mu.Lock()
+	if hasFF {
+		e.ffmpegStatus = "Ready"
+	} else {
+		e.ffmpegStatus = "Not installed"
+	}
+	e.mu.Unlock()
+
 	if p := e.ytdlpPath(); p != "" {
 		ver := e.readYtdlpVersion(p)
 		e.mu.Lock()
@@ -220,10 +347,10 @@ func (e *MediaEngine) readYtdlpVersion(path string) string {
 	return strings.TrimSpace(string(out))
 }
 
-func (e *MediaEngine) EngineState() (version, status string, ready bool) {
+func (e *MediaEngine) EngineState() (version, status string, ready bool, ffReady bool, ffStatus string, ffPct int, ffBusy bool) {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
-	ready = e.ytdlpPath() != ""
+	ready = e.ytdlpPath() != "" && e.engineStatus != "Updating"
 	if e.engineStatus != "" {
 		status = e.engineStatus
 	} else if ready {
@@ -231,10 +358,14 @@ func (e *MediaEngine) EngineState() (version, status string, ready bool) {
 	} else {
 		status = "Not installed"
 	}
-	return e.engineVersion, status, ready
+	ffReady = e.ffmpegDir() != ""
+	ffStatus = e.ffmpegStatus
+	if ffReady && !e.ffmpegBusy {
+		ffStatus = "Ready"
+	}
+	return e.engineVersion, status, ready, ffReady, ffStatus, e.ffmpegPct, e.ffmpegBusy
 }
 
-// UpdateEngine downloads the latest standalone yt-dlp binary into %LOCALAPPDATA%\KON-Media\bin.
 func (e *MediaEngine) UpdateEngine() (string, error) {
 	e.updateMu.Lock()
 	defer e.updateMu.Unlock()
@@ -252,7 +383,7 @@ func (e *MediaEngine) UpdateEngine() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	req.Header.Set("User-Agent", "KON-Media-Windows/1.0")
+	req.Header.Set("User-Agent", "KON-Media-Windows/2.0")
 	req.Header.Set("Cache-Control", "no-cache")
 
 	resp, err := client.Do(req)
@@ -294,14 +425,176 @@ func (e *MediaEngine) UpdateEngine() (string, error) {
 	return "Ready · " + ver, nil
 }
 
-// Search uses fast native YouTube InnerTube HTTP search, with yt-dlp fallback.
+// InstallFFmpeg downloads official static ffmpeg.exe + ffprobe.exe for Windows into bin/.
+func (e *MediaEngine) InstallFFmpeg() error {
+	if runtime.GOOS != "windows" {
+		return errors.New("FFmpeg auto-installer is for Windows builds")
+	}
+	e.ffmpegMu.Lock()
+	if e.ffmpegBusy {
+		e.ffmpegMu.Unlock()
+		return errors.New("FFmpeg installation already running")
+	}
+	e.mu.Lock()
+	e.ffmpegBusy = true
+	e.ffmpegPct = 0
+	e.ffmpegStatus = "Downloading FFmpeg…"
+	e.mu.Unlock()
+	e.ffmpegMu.Unlock()
+
+	go func() {
+		defer func() {
+			e.mu.Lock()
+			e.ffmpegBusy = false
+			e.mu.Unlock()
+		}()
+
+		urls := []string{
+			"https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip",
+			"https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip",
+		}
+		zipPath := filepath.Join(e.tmpRoot, "ffmpeg_download.zip")
+		var lastErr error
+		downloaded := false
+
+		for _, u := range urls {
+			_ = os.Remove(zipPath)
+			err := e.downloadSimpleWithProgress(u, zipPath, func(pct int) {
+				e.mu.Lock()
+				e.ffmpegPct = pct
+				e.ffmpegStatus = fmt.Sprintf("Downloading FFmpeg %d%%", pct)
+				e.mu.Unlock()
+			})
+			if err == nil {
+				downloaded = true
+				break
+			}
+			lastErr = err
+		}
+		if !downloaded {
+			e.mu.Lock()
+			e.ffmpegStatus = "Failed: " + lastErr.Error()
+			e.mu.Unlock()
+			return
+		}
+
+		e.mu.Lock()
+		e.ffmpegStatus = "Extracting FFmpeg…"
+		e.mu.Unlock()
+
+		if err := extractFFmpegZip(zipPath, e.binDir); err != nil {
+			_ = os.Remove(zipPath)
+			e.mu.Lock()
+			e.ffmpegStatus = "Extract failed"
+			e.mu.Unlock()
+			return
+		}
+		_ = os.Remove(zipPath)
+		e.mu.Lock()
+		e.ffmpegPct = 100
+		e.ffmpegStatus = "Ready"
+		e.mu.Unlock()
+	}()
+	return nil
+}
+
+func (e *MediaEngine) downloadSimpleWithProgress(rawURL, dest string, onPct func(int)) error {
+	client := &http.Client{Timeout: 5 * time.Minute}
+	req, err := http.NewRequest("GET", rawURL, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("User-Agent", "KON-Media-Windows/2.0")
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	out, err := os.Create(dest)
+	if err != nil {
+		return err
+	}
+	defer out.Close()
+	buf := make([]byte, 128*1024)
+	var written int64
+	lastPct := -1
+	for {
+		n, rerr := resp.Body.Read(buf)
+		if n > 0 {
+			if _, werr := out.Write(buf[:n]); werr != nil {
+				return werr
+			}
+			written += int64(n)
+			if resp.ContentLength > 0 {
+				pct := int((written * 100) / resp.ContentLength)
+				if pct > 100 {
+					pct = 100
+				}
+				if pct != lastPct {
+					lastPct = pct
+					onPct(pct)
+				}
+			}
+		}
+		if rerr == io.EOF {
+			break
+		}
+		if rerr != nil {
+			return rerr
+		}
+	}
+	return nil
+}
+
+func extractFFmpegZip(zipPath, binDir string) error {
+	zr, err := zip.OpenReader(zipPath)
+	if err != nil {
+		return err
+	}
+	defer zr.Close()
+	found := 0
+	for _, f := range zr.File {
+		base := strings.ToLower(filepath.Base(f.Name))
+		if base != "ffmpeg.exe" && base != "ffprobe.exe" {
+			continue
+		}
+		rc, err := f.Open()
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(binDir, base)
+		tmp := target + ".new"
+		out, err := os.Create(tmp)
+		if err != nil {
+			_ = rc.Close()
+			return err
+		}
+		_, err = io.Copy(out, rc)
+		_ = out.Close()
+		_ = rc.Close()
+		if err != nil {
+			_ = os.Remove(tmp)
+			return err
+		}
+		_ = os.Rename(tmp, target)
+		found++
+	}
+	if found == 0 {
+		return errors.New("ffmpeg.exe not found in archive")
+	}
+	return nil
+}
+
 func (e *MediaEngine) Search(query string, limit int) ([]SearchResult, error) {
 	q := strings.TrimSpace(query)
 	if q == "" {
 		return []SearchResult{}, nil
 	}
-	if limit <= 0 || limit > 25 {
-		limit = 12
+	if limit <= 0 || limit > 30 {
+		limit = 16
 	}
 	key := strings.ToLower(q) + "|" + strconv.Itoa(limit)
 	e.searchCacheMu.Lock()
@@ -534,6 +827,84 @@ func (e *MediaEngine) searchWithYtdlp(bin, query string, limit int) ([]SearchRes
 	return results, nil
 }
 
+// ExpandBatch parses multi-line URLs and expands YouTube/media playlists using yt-dlp --flat-playlist.
+func (e *MediaEngine) ExpandBatch(raw string) ([]BatchEntry, error) {
+	lines := strings.Split(raw, "\n")
+	urls := make([]string, 0, len(lines))
+	seen := make(map[string]bool)
+	for _, ln := range lines {
+		u := strings.TrimSpace(ln)
+		if u == "" || (!strings.HasPrefix(strings.ToLower(u), "http://") && !strings.HasPrefix(strings.ToLower(u), "https://")) {
+			continue
+		}
+		if !seen[u] {
+			seen[u] = true
+			urls = append(urls, u)
+		}
+	}
+	if len(urls) == 0 {
+		return nil, errors.New("no valid http(s) links found")
+	}
+
+	out := make([]BatchEntry, 0, len(urls))
+	bin := e.ytdlpPath()
+	for _, rawURL := range urls {
+		if _, err := validatePublicHTTPURL(rawURL); err != nil {
+			continue
+		}
+		isPlaylist := strings.Contains(strings.ToLower(rawURL), "list=") || strings.Contains(strings.ToLower(rawURL), "/playlist")
+		if isPlaylist && bin != "" {
+			ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+			cmd := exec.CommandContext(ctx, bin, "--flat-playlist", "-J", "--no-warnings", rawURL)
+			hideWindow(cmd)
+			data, err := cmd.Output()
+			cancel()
+			if err == nil {
+				var parsed struct {
+					Entries []map[string]any `json:"entries"`
+				}
+				if json.Unmarshal(data, &parsed) == nil && len(parsed.Entries) > 0 {
+					for _, ent := range parsed.Entries {
+						id, _ := ent["id"].(string)
+						title, _ := ent["title"].(string)
+						entryURL, _ := ent["url"].(string)
+						if !strings.HasPrefix(entryURL, "http") && id != "" {
+							entryURL = "https://www.youtube.com/watch?v=" + id
+						}
+						if entryURL == "" {
+							continue
+						}
+						var dur int64
+						if d, ok := ent["duration"].(float64); ok {
+							dur = int64(d)
+						}
+						thumb := ""
+						if ytIDRe.MatchString(id) {
+							thumb = "https://i.ytimg.com/vi/" + id + "/hqdefault.jpg"
+						}
+						if title == "" {
+							title = entryURL
+						}
+						out = append(out, BatchEntry{URL: entryURL, Title: title, DurationSec: dur, Thumbnail: thumb})
+						if len(out) >= 100 {
+							break
+						}
+					}
+					continue
+				}
+			}
+		}
+		out = append(out, BatchEntry{URL: rawURL, Title: rawURL})
+		if len(out) >= 100 {
+			break
+		}
+	}
+	if len(out) == 0 {
+		return nil, errors.New("could not expand links")
+	}
+	return out, nil
+}
+
 func (e *MediaEngine) InspectURL(rawURL string) (*MediaInfo, error) {
 	u, err := validatePublicHTTPURL(rawURL)
 	if err != nil {
@@ -633,13 +1004,13 @@ func (e *MediaEngine) ResolveStream(rawURL string, isAudio bool) (string, string
 	return "Playing", streamURL, nil
 }
 
-func (e *MediaEngine) Enqueue(rawURL, title, thumb string, format FormatOption) (*DownloadJob, error) {
+func (e *MediaEngine) Enqueue(rawURL, title, thumb string, format FormatOption, embedThumb, embedSubs bool) (*DownloadJob, error) {
 	u, err := validatePublicHTTPURL(rawURL)
 	if err != nil {
 		return nil, err
 	}
 	if format.FormatSelector == "" {
-		format = defaultFormats()[1]
+		format = formatByID("1080")
 	}
 	if format.Ext == "" {
 		format.Ext = "mp4"
@@ -651,6 +1022,8 @@ func (e *MediaEngine) Enqueue(rawURL, title, thumb string, format FormatOption) 
 		Format:       format,
 		ThumbnailURL: thumb,
 		Status:       StatusQueued,
+		EmbedThumb:   embedThumb,
+		EmbedSubs:    embedSubs,
 		CreatedAt:    time.Now().UnixMilli(),
 	}
 	if job.Title == "" {
@@ -659,6 +1032,7 @@ func (e *MediaEngine) Enqueue(rawURL, title, thumb string, format FormatOption) 
 	e.mu.Lock()
 	e.jobs = append([]*DownloadJob{job}, e.jobs...)
 	e.mu.Unlock()
+	e.saveHistory()
 	e.startWorkers()
 	return e.cloneJob(job), nil
 }
@@ -680,6 +1054,54 @@ func (e *MediaEngine) cloneJob(j *DownloadJob) *DownloadJob {
 
 func (e *MediaEngine) Action(jobID, action string) error {
 	e.mu.Lock()
+
+	switch action {
+	case "pause_all":
+		for _, j := range e.jobs {
+			if j.Status == StatusQueued || j.Status == StatusDownloading {
+				j.Status = StatusPaused
+				j.SpeedText = ""
+				j.SpeedBPS = 0
+				j.EtaText = ""
+				if h, ok := e.handles[j.ID]; ok {
+					h.paused = true
+					h.cancel()
+					if h.cmd != nil {
+						go killProcessTree(h.cmd)
+					}
+				}
+			}
+		}
+		e.mu.Unlock()
+		e.saveHistory()
+		return nil
+	case "resume_all":
+		for _, j := range e.jobs {
+			if j.Status == StatusPaused {
+				j.Status = StatusQueued
+				j.SpeedText = "Resuming…"
+				j.SpeedBPS = 0
+				j.EtaText = ""
+				j.Error = ""
+			}
+		}
+		e.mu.Unlock()
+		e.saveHistory()
+		e.startWorkers()
+		return nil
+	case "clear":
+		next := make([]*DownloadJob, 0, len(e.jobs))
+		for _, j := range e.jobs {
+			if j.Status == StatusQueued || j.Status == StatusDownloading || j.Status == StatusMerging || j.Status == StatusPaused {
+				next = append(next, j)
+			}
+		}
+		e.jobs = next
+		e.mu.Unlock()
+		e.saveHistory()
+		return nil
+	}
+
 	var target *DownloadJob
 	for _, j := range e.jobs {
 		if j.ID == jobID {
@@ -687,7 +1109,7 @@ func (e *MediaEngine) Action(jobID, action string) error {
 			break
 		}
 	}
-	if target == nil && action != "clear" {
+	if target == nil {
 		e.mu.Unlock()
 		return errors.New("job not found")
 	}
@@ -697,6 +1119,7 @@ func (e *MediaEngine) Action(jobID, action string) error {
 		if target.Status == StatusQueued || target.Status == StatusDownloading {
 			target.Status = StatusPaused
 			target.SpeedText = ""
+			target.SpeedBPS = 0
 			target.EtaText = ""
 			if h, ok := e.handles[jobID]; ok {
 				h.paused = true
@@ -710,9 +1133,11 @@ func (e *MediaEngine) Action(jobID, action string) error {
 		if target.Status == StatusPaused {
 			target.Status = StatusQueued
 			target.SpeedText = "Resuming…"
+			target.SpeedBPS = 0
 			target.EtaText = ""
 			target.Error = ""
 			e.mu.Unlock()
+			e.saveHistory()
 			e.startWorkers()
 			return nil
 		}
@@ -720,6 +1145,7 @@ func (e *MediaEngine) Action(jobID, action string) error {
 		if target.Status == StatusQueued || target.Status == StatusDownloading || target.Status == StatusPaused || target.Status == StatusMerging {
 			target.Status = StatusCancelled
 			target.SpeedText = ""
+			target.SpeedBPS = 0
 			target.EtaText = ""
 			if h, ok := e.handles[jobID]; ok {
 				h.killed = true
@@ -736,10 +1162,12 @@ func (e *MediaEngine) Action(jobID, action string) error {
 			target.Status = StatusQueued
 			target.Progress = 0
 			target.SpeedText = ""
+			target.SpeedBPS = 0
 			target.EtaText = ""
 			target.Error = ""
 			target.OutputName = ""
 			e.mu.Unlock()
+			e.saveHistory()
 			e.startWorkers()
 			return nil
 		}
@@ -753,19 +1181,12 @@ func (e *MediaEngine) Action(jobID, action string) error {
 			}
 			e.jobs = next
 		}
-	case "clear":
-		next := make([]*DownloadJob, 0, len(e.jobs))
-		for _, j := range e.jobs {
-			if j.Status == StatusQueued || j.Status == StatusDownloading || j.Status == StatusMerging || j.Status == StatusPaused {
-				next = append(next, j)
-			}
-		}
-		e.jobs = next
 	default:
 		e.mu.Unlock()
 		return errors.New("unknown action")
 	}
 	e.mu.Unlock()
+	e.saveHistory()
 	return nil
 }
 
@@ -798,6 +1219,10 @@ func (e *MediaEngine) workerLoop() {
 
 	for {
 		e.mu.Lock()
+		if e.workers > e.maxWorkers {
+			e.mu.Unlock()
+			return
+		}
 		var job *DownloadJob
 		for i := len(e.jobs) - 1; i >= 0; i-- {
 			cand := e.jobs[i]
@@ -827,18 +1252,20 @@ func (e *MediaEngine) workerLoop() {
 		delete(e.handles, job.ID)
 		delete(e.runningIDs, job.ID)
 		e.mu.Unlock()
+		e.saveHistory()
 		cancel()
 	}
 }
 
 func (e *MediaEngine) runJob(ctx context.Context, live *DownloadJob, snap DownloadJob, h *activeHandle) {
 	tmpDir := filepath.Join(e.tmpRoot, snap.ID)
+	dlDir := e.GetDownloadDir()
 	isResume := snap.Progress > 0
 	if !isResume {
 		_ = os.RemoveAll(tmpDir)
 	}
 	_ = os.MkdirAll(tmpDir, 0o755)
-	_ = os.MkdirAll(e.downloadDir, 0o755)
+	_ = os.MkdirAll(dlDir, 0o755)
 
 	u, err := url.Parse(snap.URL)
 	var outFile string
@@ -855,6 +1282,7 @@ func (e *MediaEngine) runJob(ctx context.Context, live *DownloadJob, snap Downlo
 	if h.paused {
 		live.Status = StatusPaused
 		live.SpeedText = ""
+		live.SpeedBPS = 0
 		live.EtaText = ""
 		live.Error = ""
 		e.mu.Unlock()
@@ -863,6 +1291,7 @@ func (e *MediaEngine) runJob(ctx context.Context, live *DownloadJob, snap Downlo
 	if h.killed || live.Status == StatusCancelled {
 		live.Status = StatusCancelled
 		live.SpeedText = ""
+		live.SpeedBPS = 0
 		live.EtaText = ""
 		live.Error = ""
 		e.mu.Unlock()
@@ -872,6 +1301,7 @@ func (e *MediaEngine) runJob(ctx context.Context, live *DownloadJob, snap Downlo
 	if err != nil {
 		live.Status = StatusFailed
 		live.SpeedText = ""
+		live.SpeedBPS = 0
 		live.EtaText = ""
 		live.Error = err.Error()
 		e.mu.Unlock()
@@ -891,7 +1321,7 @@ func (e *MediaEngine) runJob(ctx context.Context, live *DownloadJob, snap Downlo
 		ext = snap.Format.Ext
 	}
 	safeName := sanitizeFilename(snap.Title, ext)
-	dest := uniquePath(e.downloadDir, safeName)
+	dest := uniquePath(dlDir, safeName)
 
 	if err := moveFile(outFile, dest); err != nil {
 		e.failJob(live, "Could not save file: "+err.Error())
@@ -904,6 +1334,7 @@ func (e *MediaEngine) runJob(ctx context.Context, live *DownloadJob, snap Downlo
 	live.Status = StatusCompleted
 	live.Progress = 100
 	live.SpeedText = ""
+	live.SpeedBPS = 0
 	live.EtaText = ""
 	live.OutputName = filepath.Base(dest)
 	live.Error = ""
@@ -914,6 +1345,7 @@ func (e *MediaEngine) failJob(live *DownloadJob, msg string) {
 	e.mu.Lock()
 	live.Status = StatusFailed
 	live.SpeedText = ""
+	live.SpeedBPS = 0
 	live.EtaText = ""
 	live.Error = msg
 	e.mu.Unlock()
@@ -929,7 +1361,7 @@ func (e *MediaEngine) downloadDirect(ctx context.Context, live *DownloadJob, sna
 	if err != nil {
 		return "", err
 	}
-	req.Header.Set("User-Agent", "KON-Media-Windows/1.0")
+	req.Header.Set("User-Agent", "KON-Media-Windows/2.0")
 	if existing > 0 {
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", existing))
 	}
@@ -992,7 +1424,7 @@ func (e *MediaEngine) downloadDirect(ctx context.Context, live *DownloadJob, sna
 				if elapsed < 0.1 {
 					elapsed = 0.1
 				}
-				bps := float64(session) / elapsed
+				bps := int64(float64(session) / elapsed)
 				var pct float64
 				if total > 0 {
 					pct = float64(downloaded) * 100.0 / float64(total)
@@ -1002,12 +1434,13 @@ func (e *MediaEngine) downloadDirect(ctx context.Context, live *DownloadJob, sna
 				}
 				eta := ""
 				if total > 0 && bps > 0 {
-					eta = formatETA(int64(float64(total-downloaded) / bps))
+					eta = formatETA(int64(float64(total-downloaded) / float64(bps)))
 				}
 				e.mu.Lock()
 				if !h.paused && !h.killed {
 					live.Progress = pct
-					live.SpeedText = formatBytes(int64(bps)) + "/s"
+					live.SpeedBPS = bps
+					live.SpeedText = formatBytes(bps) + "/s"
 					live.EtaText = eta
 				}
 				e.mu.Unlock()
@@ -1031,7 +1464,7 @@ func (e *MediaEngine) downloadYtdlp(ctx context.Context, live *DownloadJob, snap
 	bin := e.ytdlpPath()
 	if bin == "" {
 		if _, err := e.UpdateEngine(); err != nil {
-			return "", errors.New("yt-dlp engine missing — click Update Engine")
+			return "", errors.New("yt-dlp engine missing — install in Settings")
 		}
 		bin = e.ytdlpPath()
 	}
@@ -1046,13 +1479,20 @@ func (e *MediaEngine) downloadYtdlp(ctx context.Context, live *DownloadJob, snap
 		"--progress",
 		"--concurrent-fragments", "8",
 	}
-	if ff := e.ffmpegDir(); ff != "" {
+	ff := e.ffmpegDir()
+	if ff != "" {
 		args = append(args, "--ffmpeg-location", ff)
 	}
 	if snap.Format.IsAudio {
 		args = append(args, "-x", "--audio-format", strings.ToLower(snap.Format.Ext), "--audio-quality", "0")
 	} else {
 		args = append(args, "--merge-output-format", "mp4")
+	}
+	if snap.EmbedThumb && ff != "" {
+		args = append(args, "--embed-thumbnail")
+	}
+	if snap.EmbedSubs && !snap.Format.IsAudio && ff != "" {
+		args = append(args, "--write-subs", "--write-auto-subs", "--sub-langs", "en.*", "--embed-subs")
 	}
 	args = append(args, snap.URL)
 
@@ -1096,6 +1536,7 @@ func (e *MediaEngine) downloadYtdlp(ctx context.Context, live *DownloadJob, snap
 				live.Progress = 98
 			}
 			live.SpeedText = "Saving file…"
+			live.SpeedBPS = 0
 			live.EtaText = ""
 		} else {
 			if m := pctRe.FindStringSubmatch(line); len(m) > 1 && strings.Contains(lower, "[download]") {
@@ -1106,8 +1547,24 @@ func (e *MediaEngine) downloadYtdlp(ctx context.Context, live *DownloadJob, snap
 					live.Progress = p
 				}
 			}
-			if m := speedRe.FindStringSubmatch(line); len(m) > 1 {
-				live.SpeedText = strings.ReplaceAll(m[1], " ", "")
+			if m := speedRe.FindStringSubmatch(line); len(m) > 2 {
+				val, _ := strconv.ParseFloat(m[1], 64)
+				unit := strings.ToUpper(m[2])
+				mult := 1.0
+				switch unit {
+				case "K":
+					mult = 1024
+				case "M":
+					mult = 1024 * 1024
+				case "G":
+					mult = 1024 * 1024 * 1024
+				}
+				bps := int64(val * mult)
+				live.SpeedBPS = bps
+				live.SpeedText = fmt.Sprintf("%.1f %sB/s", val, unit)
+				if unit == "" {
+					live.SpeedText = fmt.Sprintf("%d B/s", bps)
+				}
 			} else if live.Progress == 0 {
 				if strings.Contains(lower, "extracting") || strings.Contains(lower, "downloading webpage") {
 					live.SpeedText = "Finding video…"
@@ -1141,7 +1598,7 @@ func pickOutputFile(dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	ignored := map[string]bool{".part": true, ".ytdl": true, ".tmp": true, ".temp": true, ".jpg": true, ".png": true, ".webp": true, ".json": true}
+	ignored := map[string]bool{".part": true, ".ytdl": true, ".tmp": true, ".temp": true, ".jpg": true, ".png": true, ".webp": true, ".json": true, ".vtt": true, ".srt": true}
 	var bestPath string
 	var bestSize int64
 	for _, ent := range entries {
@@ -1168,8 +1625,9 @@ func pickOutputFile(dir string) (string, error) {
 }
 
 func (e *MediaEngine) ListLibrary(filter string) ([]LibraryItem, error) {
-	_ = os.MkdirAll(e.downloadDir, 0o755)
-	entries, err := os.ReadDir(e.downloadDir)
+	dlDir := e.GetDownloadDir()
+	_ = os.MkdirAll(dlDir, 0o755)
+	entries, err := os.ReadDir(dlDir)
 	if err != nil {
 		return nil, err
 	}
@@ -1207,6 +1665,28 @@ func (e *MediaEngine) ListLibrary(filter string) ([]LibraryItem, error) {
 		return items[i].ModifiedAt > items[j].ModifiedAt
 	})
 	return items, nil
+}
+
+func (e *MediaEngine) GetLibraryStats() LibraryStats {
+	items, err := e.ListLibrary("all")
+	if err != nil {
+		return LibraryStats{Recent: []LibraryItem{}}
+	}
+	stats := LibraryStats{TotalFiles: len(items)}
+	for _, it := range items {
+		stats.TotalBytes += it.SizeBytes
+		if it.IsVideo {
+			stats.VideoCount++
+		} else {
+			stats.AudioCount++
+		}
+	}
+	if len(items) > 4 {
+		stats.Recent = items[:4]
+	} else {
+		stats.Recent = items
+	}
+	return stats
 }
 
 func moveFile(src, dst string) error {

@@ -3,243 +3,487 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="theme-color" content="#111110" />
 <title>KON Media</title>
-<link rel="icon" type="image/png" href="pk-intelligence.png" />
+<link rel="icon" type="image/x-icon" href="/favicon.ico" />
+<link rel="icon" type="image/png" href="/kon-icon.png" />
+<link rel="manifest" href="/manifest.webmanifest" />
 <style>
   :root {
     --bg: #111110;
-    --bar: #141311;
-    --surface: #191816;
-    --alt: #22211E;
-    --border: #2D2B27;
+    --bar: #151412;
+    --surface: #1B1A17;
+    --alt: #24221E;
+    --border: #302D28;
     --text: #F4F1EA;
-    --muted: #A6A197;
-    --subtle: #706C64;
+    --muted: #A9A398;
+    --subtle: #757068;
     --accent: #E04032;
     --success: #5CB87A;
     --warning: #D99B38;
     --danger: #E05A4E;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
-  html, body { height: 100%; background: var(--bg); color: var(--text); font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif; font-size: 14px; -webkit-font-smoothing: antialiased; }
+  html, body { height: 100%; background: var(--bg); color: var(--text); font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif; font-size: 14px; -webkit-font-smoothing: antialiased; overflow: hidden; }
   .mono { font-family: "Cascadia Code", "SFMono-Regular", Consolas, Menlo, monospace; font-variant-numeric: tabular-nums; }
-  button, input, select { font: inherit; color: inherit; }
+  button, input, textarea, select { font: inherit; color: inherit; }
   button { cursor: pointer; background: none; border: none; }
   button:disabled { opacity: 0.45; cursor: not-allowed; }
+  svg { display: block; flex-shrink: 0; }
 
-  .app { display: grid; grid-template-columns: 224px 1fr; height: 100vh; overflow: hidden; }
-  .sidebar { background: var(--bar); border-right: 1px solid var(--border); display: flex; flex-direction: column; padding: 16px 12px; gap: 16px; }
-  .brand { display: flex; align-items: center; gap: 10px; padding: 4px 8px; }
-  .brand-title { font-size: 17px; font-weight: 600; letter-spacing: -0.02em; }
-  .nav { display: flex; flex-direction: column; gap: 4px; }
-  .nav-btn { display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 10px; border-radius: 8px; color: var(--muted); font-size: 13.5px; font-weight: 500; transition: background 120ms, color 120ms; }
+  .shell { display: grid; grid-template-columns: 236px 1fr; grid-template-rows: 1fr auto; height: 100vh; }
+  .sidebar { grid-row: 1 / 2; background: var(--bar); border-right: 1px solid var(--border); display: flex; flex-direction: column; padding: 16px 12px 12px; gap: 18px; min-height: 0; }
+  .brand { display: flex; align-items: center; gap: 10px; padding: 2px 6px; }
+  .brand img { width: 28px; height: 28px; border-radius: 6px; }
+  .brand-name { font-size: 16px; font-weight: 600; letter-spacing: -0.02em; }
+  .brand-sub { font-size: 11px; color: var(--subtle); margin-top: 1px; }
+
+  .nav { display: flex; flex-direction: column; gap: 3px; }
+  .nav-btn { display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 10px; border-radius: 8px; color: var(--muted); font-size: 13.5px; font-weight: 500; transition: background 120ms, color 120ms; text-align: left; }
   .nav-btn:hover { background: var(--alt); color: var(--text); }
-  .nav-btn.active { background: rgba(224, 64, 50, 0.14); color: var(--text); }
-  .nav-btn.active svg { color: var(--accent); }
-  .nav-count { margin-left: auto; font-size: 11px; color: var(--muted); }
-  .sidebar-foot { margin-top: auto; padding-top: 12px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 4px; }
-  .engine-line { display: flex; align-items: center; gap: 8px; padding: 6px 8px; font-size: 12px; color: var(--subtle); }
-  .status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--subtle); flex-shrink: 0; }
-  .status-dot.ready { background: var(--success); }
-  .status-dot.busy { background: var(--warning); }
+  .nav-btn.active { background: var(--alt); color: var(--text); box-shadow: inset 2px 0 0 var(--accent); }
+  .nav-badge { margin-left: auto; font-size: 11px; padding: 1px 6px; border-radius: 4px; background: var(--surface); color: var(--text); border: 1px solid var(--border); }
+  .nav-badge.live { background: rgba(224,64,50,0.16); color: var(--text); border-color: rgba(224,64,50,0.4); }
 
-  .main { display: flex; flex-direction: column; min-width: 0; height: 100vh; overflow: hidden; }
-  .topbar { height: 60px; flex-shrink: 0; border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 12px; padding: 0 24px; }
-  .page-title { font-size: 16px; font-weight: 600; white-space: nowrap; }
-  .search-wrap { flex: 1; max-width: 680px; display: flex; align-items: center; gap: 8px; }
-  .search-box { flex: 1; height: 40px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; display: flex; align-items: center; gap: 8px; padding: 0 10px; }
-  .search-box:focus-within { border-color: #4a463f; }
-  .search-box input { flex: 1; background: none; border: none; outline: none; font-size: 13.5px; color: var(--text); }
+  .sidebar-foot { margin-top: auto; border-top: 1px solid var(--border); padding-top: 12px; display: flex; flex-direction: column; gap: 8px; }
+  .sys-status { display: flex; flex-direction: column; gap: 5px; padding: 0 6px; font-size: 11.5px; color: var(--muted); }
+  .sys-row { display: flex; align-items: center; gap: 7px; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--subtle); flex-shrink: 0; }
+  .dot.ok { background: var(--success); }
+  .dot.warn { background: var(--warning); }
+  .foot-actions { display: grid; grid-template-columns: 1fr auto; gap: 6px; }
+
+  .main { grid-row: 1 / 2; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  .topbar { height: 60px; flex-shrink: 0; border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 12px; padding: 0 24px; background: var(--bg); }
+  .search-group { flex: 1; max-width: 720px; display: flex; align-items: center; gap: 8px; }
+  .search-box { flex: 1; height: 40px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 12px; }
+  .search-box:focus-within { border-color: #565046; }
+  .search-box input { flex: 1; background: none; border: none; outline: none; font-size: 13.5px; min-width: 0; }
   .search-box input::placeholder { color: var(--subtle); }
-  .btn-primary { height: 40px; padding: 0 16px; border-radius: 8px; background: var(--text); color: var(--bg); font-size: 13px; font-weight: 600; transition: opacity 120ms; }
-  .btn-primary:hover { opacity: 0.9; }
-  .btn-sm { height: 32px; padding: 0 12px; border-radius: 8px; font-size: 12px; font-weight: 500; }
-  .btn-outline { border: 1px solid var(--border); color: var(--text); background: transparent; transition: background 120ms; }
-  .btn-outline:hover { background: var(--alt); }
-  .btn-solid-sm { background: var(--text); color: var(--bg); font-weight: 600; }
-  .btn-solid-sm:hover { opacity: 0.9; }
-  .btn-icon { width: 32px; height: 32px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; color: var(--muted); }
-  .btn-icon:hover { background: var(--alt); color: var(--text); }
+  .kbd { font-size: 10.5px; color: var(--subtle); border: 1px solid var(--border); border-radius: 4px; padding: 1px 5px; background: var(--bar); }
+  .top-right { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+  .page-head { font-size: 15.5px; font-weight: 600; }
 
-  .content { flex: 1; overflow-y: auto; padding: 0 24px 32px; }
-  .view { display: none; }
+  .btn { height: 34px; padding: 0 12px; border-radius: 8px; font-size: 12.5px; font-weight: 500; display: inline-flex; align-items: center; justify-content: center; gap: 6px; transition: background 120ms, opacity 120ms; white-space: nowrap; }
+  .btn-lg { height: 40px; padding: 0 16px; font-size: 13px; }
+  .btn-primary { background: var(--text); color: var(--bg); font-weight: 600; }
+  .btn-primary:hover { opacity: 0.9; }
+  .btn-outline { border: 1px solid var(--border); color: var(--text); background: transparent; }
+  .btn-outline:hover { background: var(--alt); }
+  .btn-quiet { color: var(--muted); }
+  .btn-quiet:hover { background: var(--alt); color: var(--text); }
+  .btn-icon { width: 30px; height: 30px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; color: var(--muted); }
+  .btn-icon:hover { background: var(--alt); color: var(--text); }
+  .btn-accent-soft { background: rgba(224,64,50,0.14); color: var(--text); border: 1px solid rgba(224,64,50,0.35); }
+  .btn-accent-soft:hover { background: rgba(224,64,50,0.22); }
+
+  .progress-line { height: 2px; background: var(--border); position: relative; overflow: hidden; display: none; flex-shrink: 0; }
+  .progress-line.show { display: block; }
+  .progress-line::after { content: ""; position: absolute; left: -30%; top: 0; bottom: 0; width: 30%; background: var(--accent); animation: slide 0.95s linear infinite; }
+  @keyframes slide { from { left: -30%; } to { left: 100%; } }
+
+  .content { flex: 1; overflow-y: auto; padding: 20px 26px 28px; min-height: 0; }
+  .view { display: none; max-width: 1240px; }
   .view.active { display: block; }
 
-  .progress-line { height: 2px; background: var(--border); position: relative; overflow: hidden; display: none; }
-  .progress-line.show { display: block; }
-  .progress-line::after { content: ""; position: absolute; left: -35%; top: 0; bottom: 0; width: 35%; background: var(--accent); animation: slide 1s linear infinite; }
-  @keyframes slide { from { left: -35%; } to { left: 100%; } }
+  /* Clipboard & FFmpeg banners */
+  .clip-banner { display: none; align-items: center; gap: 12px; padding: 11px 14px; border-radius: 8px; background: var(--surface); border: 1px solid rgba(224,64,50,0.38); margin-bottom: 16px; }
+  .clip-banner.show { display: flex; }
+  .clip-url { flex: 1; min-width: 0; font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-  /* Search Grid */
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 20px 18px; padding-top: 20px; }
-  .film-card { display: flex; flex-direction: column; border-bottom: 1px solid var(--border); padding-bottom: 14px; }
+  .ff-banner { display: none; align-items: center; gap: 12px; padding: 11px 14px; border-radius: 8px; background: var(--surface); border: 1px solid rgba(217,155,56,0.35); margin-bottom: 16px; font-size: 12.5px; }
+  .ff-banner.show { display: flex; }
+  .ff-banner-text { flex: 1; min-width: 0; color: var(--muted); line-height: 1.4; }
+  .ff-banner-text strong { color: var(--text); font-weight: 600; }
+
+  /* Home stats */
+  .stats-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .stat-card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  .stat-label { font-size: 12px; color: var(--muted); }
+  .stat-val { font-size: 22px; font-weight: 500; letter-spacing: -0.02em; }
+  .stat-sub { font-size: 11.5px; color: var(--subtle); display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+  .stat-sub .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+
+  .home-grid { display: grid; grid-template-columns: 1.5fr 1fr; gap: 16px; align-items: stretch; }
+  .home-stack { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+  .panel { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px; min-width: 0; }
+  .panel-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; gap: 8px; }
+  .panel-title { font-size: 13.5px; font-weight: 600; }
+
+  .quick-grab { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .quick-grab input { flex: 1; min-width: 220px; height: 36px; background: var(--bar); border: 1px solid var(--border); border-radius: 8px; padding: 0 11px; font-size: 12.5px; outline: none; }
+  .quick-grab input:focus { border-color: #565046; }
+  .quick-grab select { height: 36px; background: var(--bar); border: 1px solid var(--border); border-radius: 8px; padding: 0 8px; font-size: 12.5px; outline: none; }
+
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip { height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--alt); color: var(--muted); font-size: 12.5px; font-weight: 500; transition: background 120ms, color 120ms, border-color 120ms; }
+  .chip:hover { color: var(--text); border-color: #4a463f; }
+  .chip.active { background: var(--text); color: var(--bg); border-color: var(--text); }
+
+  .drop-zone { margin-top: 14px; border: 1px dashed #3f3b35; border-radius: 8px; padding: 15px 14px; text-align: center; color: var(--muted); font-size: 12.5px; background: var(--bar); transition: border-color 120ms, background 120ms; }
+  .drop-zone.drag { border-color: var(--accent); background: rgba(224,64,50,0.08); color: var(--text); }
+
+  .home-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 16px; }
+  .action-card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; gap: 5px; text-align: left; transition: border-color 120ms, background 120ms; }
+  .action-card:hover { border-color: #4a463f; background: var(--alt); }
+  .action-card-title { font-size: 13px; font-weight: 600; color: var(--text); display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .action-card-desc { font-size: 12px; color: var(--muted); line-height: 1.4; }
+
+  .mini-list { display: flex; flex-direction: column; }
+  .mini-row { display: flex; align-items: center; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--border); cursor: pointer; }
+  .mini-row:last-child { border-bottom: none; }
+  .mini-row:hover .mini-name { color: var(--text); }
+  .mini-icon { width: 32px; height: 32px; border-radius: 6px; background: var(--alt); display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 12px; flex-shrink: 0; }
+  .mini-name { flex: 1; min-width: 0; font-size: 13px; color: #e5e0d6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mini-meta { font-size: 11px; color: var(--subtle); white-space: nowrap; }
+
+  .shortcut-list { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 14px; font-size: 12px; color: var(--muted); }
+  .shortcut-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 0; border-bottom: 1px solid rgba(48,45,40,0.6); }
+  .shortcut-item:nth-last-child(-n+2) { border-bottom: none; }
+
+  /* Search results */
+  .results-bar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; gap: 12px; }
+  .result-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(265px, 1fr)); gap: 18px 16px; }
+  .film-card { display: flex; flex-direction: column; border-bottom: 1px solid var(--border); padding-bottom: 12px; }
   .thumb-wrap { position: relative; aspect-ratio: 16/9; background: var(--surface); border-radius: 8px; overflow: hidden; cursor: pointer; }
   .thumb-wrap img { width: 100%; height: 100%; object-fit: cover; display: block; }
-  .dur-tag { position: absolute; right: 8px; bottom: 8px; background: rgba(17,17,16,0.88); color: var(--text); padding: 2px 6px; border-radius: 4px; font-size: 11px; }
-  .film-title { margin-top: 10px; font-size: 14.5px; font-weight: 500; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-  .film-foot { margin-top: 8px; display: flex; align-items: center; gap: 8px; }
-  .film-meta { flex: 1; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .dur-tag { position: absolute; right: 6px; bottom: 6px; background: rgba(17,17,16,0.9); color: var(--text); padding: 2px 6px; border-radius: 4px; font-size: 11px; }
+  .film-title { margin-top: 9px; font-size: 13.5px; font-weight: 500; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 36px; }
+  .film-foot { margin-top: 8px; display: flex; align-items: center; gap: 6px; }
+  .film-meta { flex: 1; font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-  /* Rows (Queue / Library) */
-  .row-list { display: flex; flex-direction: column; }
-  .job-row, .lib-row { padding: 16px 0; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 10px; }
-  .lib-row { flex-direction: row; align-items: center; gap: 14px; padding: 14px 0; }
+  /* Queue / Library / Batch */
+  .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-bottom: 12px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+  .job-row { padding: 14px 0; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 9px; }
   .job-head { display: flex; align-items: center; gap: 12px; }
-  .job-thumb { width: 92px; height: 52px; border-radius: 6px; background: var(--surface); object-fit: cover; flex-shrink: 0; }
+  .job-thumb { width: 88px; height: 50px; border-radius: 6px; background: var(--surface); object-fit: cover; flex-shrink: 0; }
   .job-info { flex: 1; min-width: 0; }
-  .job-title { font-size: 14px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .job-title { font-size: 13.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .job-sub { margin-top: 4px; display: flex; align-items: center; gap: 8px; font-size: 12px; }
-  .badge { background: var(--alt); color: var(--muted); padding: 1px 6px; border-radius: 4px; font-size: 11px; }
+  .tag { background: var(--alt); color: var(--muted); padding: 1px 6px; border-radius: 4px; font-size: 11px; }
   .track { height: 4px; background: var(--border); border-radius: 2px; overflow: hidden; }
   .track-fill { height: 100%; background: var(--text); transition: width 180ms linear; }
   .track-fill.paused { background: var(--warning); }
   .track-fill.done { background: var(--success); }
   .track-fill.failed { background: var(--danger); }
-  .job-foot { display: flex; align-items: center; gap: 8px; font-size: 12px; }
-  .lib-icon { width: 44px; height: 44px; border-radius: 8px; background: var(--surface); border: 1px solid var(--border); display: flex; align-items: center; justify-content: center; color: var(--muted); flex-shrink: 0; cursor: pointer; }
+  .job-foot { display: flex; align-items: center; gap: 8px; font-size: 12px; flex-wrap: wrap; }
+
+  .batch-ta { width: 100%; min-height: 150px; resize: vertical; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 12px; outline: none; line-height: 1.5; font-size: 12.5px; }
+  .batch-ta:focus { border-color: #565046; }
+  .batch-item { display: flex; align-items: center; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
+  .batch-item input { accent-color: var(--accent); width: 15px; height: 15px; }
+
+  .lib-row { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--border); }
+  .lib-tile { width: 42px; height: 42px; border-radius: 8px; background: var(--surface); border: 1px solid var(--border); display: flex; align-items: center; justify-content: center; color: var(--muted); flex-shrink: 0; cursor: pointer; }
   .lib-info { flex: 1; min-width: 0; cursor: pointer; }
-  .lib-name { font-size: 14px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .lib-meta { margin-top: 3px; font-size: 12px; color: var(--subtle); }
-
-  .toolbar { display: flex; align-items: center; justify-content: space-between; padding: 16px 0 8px; gap: 12px; border-bottom: 1px solid var(--border); }
-  .chips { display: flex; gap: 8px; flex-wrap: wrap; }
-  .chip { height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--alt); color: var(--muted); font-size: 12.5px; font-weight: 500; }
-  .chip.active { background: var(--text); color: var(--bg); border-color: var(--text); }
-
-  .empty { padding: 80px 24px; text-align: center; color: var(--subtle); display: flex; flex-direction: column; align-items: center; gap: 12px; }
-  .empty p { font-size: 13.5px; }
+  .lib-name { font-size: 13.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lib-meta { margin-top: 2px; font-size: 11.5px; color: var(--subtle); }
+  .inline-input { height: 32px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 0 10px; font-size: 12.5px; outline: none; width: 220px; }
 
   /* Settings */
-  .settings-wrap { max-width: 640px; padding-top: 12px; }
-  .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 0; border-bottom: 1px solid var(--border); }
-  .setting-label { font-size: 14px; font-weight: 500; }
-  .setting-desc { font-size: 12px; color: var(--subtle); margin-top: 3px; }
-  .switch { position: relative; width: 42px; height: 24px; flex-shrink: 0; }
+  .settings-grid { display: grid; grid-template-columns: 1.3fr 1fr; gap: 16px; align-items: start; }
+  .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 0; border-bottom: 1px solid var(--border); }
+  .setting-row:last-child { border-bottom: none; }
+  .setting-label { font-size: 13.5px; font-weight: 500; }
+  .setting-desc { font-size: 12px; color: var(--subtle); margin-top: 2px; }
+  .switch { position: relative; width: 40px; height: 22px; flex-shrink: 0; }
   .switch input { opacity: 0; width: 0; height: 0; }
-  .switch-track { position: absolute; inset: 0; border-radius: 12px; background: var(--alt); border: 1px solid var(--border); transition: background 150ms; cursor: pointer; }
-  .switch-track::before { content: ""; position: absolute; width: 16px; height: 16px; left: 3px; top: 3px; border-radius: 50%; background: var(--muted); transition: transform 150ms, background 150ms; }
+  .switch-track { position: absolute; inset: 0; border-radius: 11px; background: var(--alt); border: 1px solid var(--border); cursor: pointer; transition: background 140ms; }
+  .switch-track::before { content: ""; position: absolute; width: 14px; height: 14px; left: 3px; top: 3px; border-radius: 50%; background: var(--muted); transition: transform 140ms, background 140ms; }
   .switch input:checked + .switch-track { background: var(--text); border-color: var(--text); }
   .switch input:checked + .switch-track::before { transform: translateX(18px); background: var(--bg); }
+  .pk-box { display: flex; align-items: center; gap: 12px; padding: 14px; border-radius: 10px; background: var(--surface); border: 1px solid var(--border); }
+  .pk-box img { width: 46px; height: 46px; border-radius: 8px; border: 1px solid var(--border); object-fit: cover; background: #000; }
 
-  .pk-card { margin-top: 20px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px; display: flex; align-items: center; gap: 14px; }
-  .pk-card img { width: 48px; height: 48px; border-radius: 6px; border: 1px solid var(--border); object-fit: cover; background: #000; }
+  /* Persistent Mini Player */
+  .mini-player { grid-column: 1 / 3; height: 58px; background: var(--bar); border-top: 1px solid var(--border); display: none; align-items: center; gap: 12px; padding: 0 18px; }
+  .mini-player.open { display: flex; }
+  .mp-title { width: 220px; font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mp-seek { flex: 1; accent-color: var(--accent); cursor: pointer; }
 
-  /* Modals & Player */
+  /* Modals */
   .backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.72); display: none; align-items: center; justify-content: center; z-index: 50; padding: 20px; }
   .backdrop.open { display: flex; }
-  .modal { width: 100%; max-width: 460px; background: #161513; border: 1px solid var(--border); border-radius: 12px; padding: 20px; }
-  .modal h3 { font-size: 16px; font-weight: 600; margin-bottom: 12px; }
+  .modal { width: 100%; max-width: 500px; background: #161513; border: 1px solid var(--border); border-radius: 12px; padding: 20px; }
+  .modal h3 { font-size: 15.5px; font-weight: 600; margin-bottom: 6px; }
+  .modal-opts { display: flex; gap: 16px; margin-top: 14px; font-size: 12.5px; color: var(--muted); }
+  .modal-opts label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+  .modal-opts input { accent-color: var(--accent); }
   .modal-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
-  .player-modal { position: fixed; inset: 0; background: #000; display: none; flex-direction: column; z-index: 60; }
-  .player-modal.open { display: flex; }
-  .player-top { height: 52px; padding: 0 16px; display: flex; align-items: center; gap: 12px; background: rgba(17,17,16,0.92); border-bottom: 1px solid var(--border); }
-  .player-title { flex: 1; font-size: 14px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .player-stage { flex: 1; display: flex; align-items: center; justify-content: center; min-height: 0; }
-  .player-stage video { width: 100%; height: 100%; max-height: 100%; background: #000; outline: none; }
-  .player-bar { height: 48px; padding: 0 16px; display: flex; align-items: center; gap: 10px; background: rgba(17,17,16,0.92); border-top: 1px solid var(--border); font-size: 12px; color: var(--muted); }
-  .player-bar select { background: var(--alt); border: 1px solid var(--border); border-radius: 6px; padding: 3px 6px; color: var(--text); font-size: 12px; }
 
-  .toast { position: fixed; bottom: 20px; right: 20px; background: var(--surface); border: 1px solid var(--border); color: var(--text); padding: 10px 14px; border-radius: 8px; font-size: 13px; display: none; z-index: 80; }
+  /* Cinema Player */
+  .player-modal { position: fixed; inset: 0; background: #000; display: none; flex-direction: column; z-index: 70; }
+  .player-modal.open { display: flex; }
+  .player-top { height: 50px; padding: 0 16px; display: flex; align-items: center; gap: 10px; background: #111110; border-bottom: 1px solid var(--border); }
+  .player-title { flex: 1; font-size: 13.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .player-stage { flex: 1; display: flex; align-items: center; justify-content: center; min-height: 0; }
+  .player-stage video { width: 100%; height: 100%; outline: none; background: #000; }
+  .player-bar { height: 46px; padding: 0 16px; display: flex; align-items: center; gap: 10px; background: #111110; border-top: 1px solid var(--border); font-size: 12px; color: var(--muted); }
+  .player-bar select { background: var(--alt); border: 1px solid var(--border); border-radius: 6px; padding: 3px 6px; color: var(--text); }
+
+  .empty { padding: 48px 20px; text-align: center; color: var(--subtle); font-size: 13px; }
+  .toast { position: fixed; bottom: 72px; right: 20px; background: var(--surface); border: 1px solid var(--border); color: var(--text); padding: 9px 14px; border-radius: 8px; font-size: 12.5px; display: none; z-index: 90; }
   .toast.show { display: block; }
 
-  @media (max-width: 720px) {
-    .app { grid-template-columns: 1fr; grid-template-rows: 1fr auto; }
-    .sidebar { order: 2; flex-direction: row; padding: 6px 10px; border-right: none; border-top: 1px solid var(--border); align-items: center; justify-content: space-around; }
-    .brand, .sidebar-foot { display: none; }
-    .nav { flex-direction: row; width: 100%; justify-content: space-around; }
-    .topbar { padding: 0 12px; }
-    .content { padding: 0 12px 24px; }
+  @media (max-width: 900px) {
+    .stats-row { grid-template-columns: repeat(2, 1fr); }
+    .home-grid, .settings-grid, .home-actions { grid-template-columns: 1fr; }
   }
 </style>
 </head>
 <body>
-<div class="app">
+<div class="shell">
   <aside class="sidebar">
     <div class="brand">
-      <svg width="24" height="24" viewBox="0 0 58 58">
-        <g transform="translate(-25,-25)">
-          <clipPath id="konClip"><path d="M31.50,34.45 Q31.50,25.50 39.28,29.93 L73.57,49.48 Q81.50,54.00 73.57,58.52 L39.28,78.07 Q31.50,82.50 31.50,73.55 Z"/></clipPath>
-          <g clip-path="url(#konClip)">
-            <path d="M31.50,34.45 Q31.50,25.50 39.28,29.93 L73.57,49.48 Q81.50,54.00 73.57,58.52 L39.28,78.07 Q31.50,82.50 31.50,73.55 Z" fill="#F4F1EA"/>
-            <path d="M15.40,84.54 L91.46,41.19 L100.38,56.82 L24.31,100.18 Z" fill="#E04032"/>
-          </g>
-          <path d="M45.40,41.30 L53.60,45.98 L53.60,52.10 L61.00,52.10 L49.50,65.10 L38.00,52.10 L45.40,52.10 Z" fill="#111110"/>
-        </g>
-      </svg>
-      <span class="brand-title">KON Media</span>
+      <img src="/kon-icon.png" alt="KON Media" />
+      <div>
+        <div class="brand-name">KON Media</div>
+        <div class="brand-sub">Desktop · v2.0.0</div>
+      </div>
     </div>
+
     <nav class="nav">
-      <button class="nav-btn active" data-view="search">
-        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-        Search
+      <button class="nav-btn active" data-view="home">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+        Home &amp; Search
       </button>
       <button class="nav-btn" data-view="downloads">
-        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 19h16"/></svg>
-        Downloads
-        <span class="nav-count mono" id="navQueueCount"></span>
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 19h16"/></svg>
+        Queue
+        <span class="nav-badge mono" id="navQueueBadge" style="display:none">0</span>
+      </button>
+      <button class="nav-btn" data-view="batch">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="4" y="5" width="16" height="4" rx="1"/><rect x="4" y="11" width="16" height="4" rx="1"/><path d="M4 19h10"/></svg>
+        Batch / Playlist
       </button>
       <button class="nav-btn" data-view="library">
-        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M10 9l5 3-5 3z"/></svg>
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M10 9l5 3-5 3z"/></svg>
         Library
       </button>
       <button class="nav-btn" data-view="settings">
-        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
         Settings
       </button>
     </nav>
+
     <div class="sidebar-foot">
-      <div class="engine-line">
-        <span class="status-dot" id="engineDot"></span>
-        <span class="mono" id="engineLabel">Checking engine</span>
+      <div class="sys-status mono">
+        <div class="sys-row"><span class="dot" id="ytDot"></span><span id="ytSideText">yt-dlp…</span></div>
+        <div class="sys-row"><span class="dot" id="ffDot"></span><span id="ffSideText">FFmpeg…</span></div>
       </div>
-      <div class="engine-line" style="font-size:11px">PK Intelligence · Windows</div>
+      <div class="foot-actions">
+        <button class="btn btn-outline" style="height:30px;font-size:12px" id="sideOpenFolder">Downloads</button>
+        <button class="btn btn-outline" style="height:30px;font-size:12px;color:var(--danger)" id="quitBtn" title="Stop background server">Quit</button>
+      </div>
     </div>
   </aside>
 
   <div class="main">
     <header class="topbar">
-      <div class="search-wrap" id="searchBarWrap">
+      <div class="search-group" id="topSearchWrap">
         <div class="search-box">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#706C64" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-          <input id="searchInput" type="text" placeholder="Search YouTube or paste any link" autocomplete="off" />
-          <button class="btn-icon" id="pasteBtn" title="Paste from clipboard">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#757068" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+          <input id="searchInput" type="text" placeholder="Search YouTube or paste a video / playlist link" autocomplete="off" />
+          <span class="kbd mono">Ctrl K</span>
+          <button class="btn-icon" id="pasteBtn" title="Paste link">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
           </button>
         </div>
-        <button class="btn-primary" id="goBtn">Go</button>
+        <button class="btn btn-lg btn-primary" id="goBtn">Search</button>
       </div>
-      <div class="page-title" id="topPageTitle" style="display:none"></div>
-      <button class="btn-sm btn-outline" id="openFolderTop" style="margin-left:auto">Open folder</button>
+      <div class="page-head" id="topPageTitle" style="display:none"></div>
+      <div class="top-right">
+        <span class="mono" style="font-size:12px;color:var(--success);display:none" id="topLiveSpeed"></span>
+        <button class="btn btn-outline" id="topOpenFolder">Open folder</button>
+      </div>
     </header>
     <div class="progress-line" id="searchProgress"></div>
 
-    <main class="content">
-      <!-- SEARCH -->
-      <section class="view active" id="view-search">
-        <div class="grid" id="searchGrid"></div>
-        <div class="empty" id="searchEmpty">
-          <svg width="42" height="42" viewBox="0 0 58 58" style="opacity:0.85">
-            <g transform="translate(-25,-25)">
-              <clipPath id="konClip2"><path d="M31.50,34.45 Q31.50,25.50 39.28,29.93 L73.57,49.48 Q81.50,54.00 73.57,58.52 L39.28,78.07 Q31.50,82.50 31.50,73.55 Z"/></clipPath>
-              <g clip-path="url(#konClip2)">
-                <path d="M31.50,34.45 Q31.50,25.50 39.28,29.93 L73.57,49.48 Q81.50,54.00 73.57,58.52 L39.28,78.07 Q31.50,82.50 31.50,73.55 Z" fill="#F4F1EA"/>
-                <path d="M15.40,84.54 L91.46,41.19 L100.38,56.82 L24.31,100.18 Z" fill="#E04032"/>
-              </g>
-              <path d="M45.40,41.30 L53.60,45.98 L53.60,52.10 L61.00,52.10 L49.50,65.10 L38.00,52.10 L45.40,52.10 Z" fill="#111110"/>
-            </g>
-          </svg>
-          <p id="searchEmptyText">Search videos or paste a direct link</p>
+    <main class="content" id="contentScroll">
+      <!-- HOME & SEARCH -->
+      <section class="view active" id="view-home">
+        <div class="clip-banner" id="clipBanner">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#E04032" stroke-width="1.8"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+          <span class="clip-url mono" id="clipUrlText"></span>
+          <button class="btn btn-outline" style="height:30px" id="clipMp3">MP3</button>
+          <button class="btn btn-primary" style="height:30px" id="clipGet">Download</button>
+          <button class="btn-icon" id="clipClose">×</button>
+        </div>
+
+        <div class="ff-banner" id="ffBanner">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#D99B38" stroke-width="1.8"><path d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/></svg>
+          <span class="ff-banner-text"><strong>FFmpeg isn't installed yet.</strong> Install it once to unlock 1080p/4K merging, MP3 320k conversion, cover thumbnails, and subtitles.</span>
+          <button class="btn btn-accent-soft" style="height:30px" id="ffBannerBtn">Install FFmpeg</button>
+        </div>
+
+        <div id="homeDashboard">
+          <div class="stats-row">
+            <div class="stat-card">
+              <div class="stat-label">Active queue</div>
+              <div class="stat-val mono" id="statActive">0</div>
+              <div class="stat-sub mono" id="statSpeed">Idle</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-label">Saved media</div>
+              <div class="stat-val mono" id="statFiles">0</div>
+              <div class="stat-sub mono" id="statSplit">0 video · 0 audio</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-label">Storage used</div>
+              <div class="stat-val mono" id="statStorage">0 MB</div>
+              <div class="stat-sub mono"><span class="ellipsis" id="statFolderPath">KON Media</span></div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-label">Media engine</div>
+              <div class="stat-val mono" style="font-size:16px" id="statEngine">Checking…</div>
+              <div class="stat-sub">
+                <span class="ellipsis" id="statFFmpeg">FFmpeg: checking</span>
+                <button class="btn-accent-soft" style="display:none;padding:1px 7px;border-radius:4px;font-size:11px;flex-shrink:0" id="statInstallFF">Install</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="home-grid">
+            <div class="home-stack">
+              <div class="panel">
+                <div class="panel-head">
+                  <span class="panel-title">Quick link download</span>
+                  <span style="font-size:11.5px;color:var(--subtle)">YouTube, TikTok, X, Instagram, Vimeo &amp; 1,000+ sites</span>
+                </div>
+                <div class="quick-grab">
+                  <input id="quickUrlInput" type="text" class="mono" placeholder="Paste video or playlist URL…" autocomplete="off" />
+                  <select id="quickFormatSel">
+                    <option value="1080">1080p MP4</option>
+                    <option value="720">720p MP4</option>
+                    <option value="480">480p MP4</option>
+                    <option value="best">4K / Best</option>
+                    <option value="audio_mp3">MP3 320k</option>
+                    <option value="audio_m4a">M4A Audio</option>
+                  </select>
+                  <button class="btn btn-outline" style="height:36px" id="quickStreamBtn">Watch</button>
+                  <button class="btn btn-primary" style="height:36px" id="quickDownloadBtn">Download</button>
+                </div>
+                <div class="drop-zone" id="dropZone">
+                  Drop any video or playlist URL onto this window — or press <span class="mono" style="color:var(--text)">Ctrl+V</span> anywhere to grab it
+                </div>
+              </div>
+
+              <div class="panel">
+                <div class="panel-head">
+                  <span class="panel-title">Quick explore</span>
+                  <span style="font-size:11.5px;color:var(--subtle)">Click to search YouTube</span>
+                </div>
+                <div class="chips" id="quickCats">
+                  <button class="chip" data-q="lofi hip hop mix">Music &amp; Lofi</button>
+                  <button class="chip" data-q="4k nature documentary">4K Nature</button>
+                  <button class="chip" data-q="anime opening hd">Anime</button>
+                  <button class="chip" data-q="tech review 2026">Tech</button>
+                  <button class="chip" data-q="podcast full episode">Podcasts</button>
+                  <button class="chip" data-q="gaming highlights">Gaming</button>
+                </div>
+
+                <div id="recentSearchesWrap" style="margin-top:16px;display:none">
+                  <div class="panel-head" style="margin-bottom:8px">
+                    <span class="panel-title" style="font-size:12.5px;color:var(--muted)">Recent searches</span>
+                    <button class="btn-quiet" style="font-size:11.5px;padding:2px 6px;border-radius:4px" id="clearRecentBtn">Clear</button>
+                  </div>
+                  <div class="chips" id="recentSearches"></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="home-stack">
+              <div class="panel" style="flex:1;display:flex;flex-direction:column">
+                <div class="panel-head">
+                  <span class="panel-title">Recent downloads</span>
+                  <button class="btn-quiet" style="font-size:12px;padding:2px 6px;border-radius:4px" id="homeViewLibBtn">View all</button>
+                </div>
+                <div class="mini-list" id="recentFilesList" style="flex:1">
+                  <div class="empty" style="padding:28px 0">No saved files yet</div>
+                </div>
+              </div>
+
+              <div class="panel">
+                <div class="panel-head" style="margin-bottom:8px">
+                  <span class="panel-title">Keyboard shortcuts</span>
+                </div>
+                <div class="shortcut-list">
+                  <div class="shortcut-item"><span>Focus search</span><span class="kbd mono">Ctrl K</span></div>
+                  <div class="shortcut-item"><span>Grab copied URL</span><span class="kbd mono">Ctrl V</span></div>
+                  <div class="shortcut-item"><span>Play / pause</span><span class="kbd mono">Space</span></div>
+                  <div class="shortcut-item"><span>Seek ±10s</span><span class="kbd mono">← / →</span></div>
+                  <div class="shortcut-item"><span>Mute</span><span class="kbd mono">M</span></div>
+                  <div class="shortcut-item"><span>Fullscreen</span><span class="kbd mono">F</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="home-actions">
+            <button class="action-card" data-jump="batch">
+              <div class="action-card-title">Batch &amp; Playlist <span class="mono" style="color:var(--subtle)">→</span></div>
+              <div class="action-card-desc">Paste a full YouTube playlist or up to 100 links and queue them all at once.</div>
+            </button>
+            <button class="action-card" data-jump="downloads">
+              <div class="action-card-title">Queue Controls <span class="mono" style="color:var(--subtle)">→</span></div>
+              <div class="action-card-desc">Pause or resume downloads anytime, run up to 4 in parallel, and track live speed.</div>
+            </button>
+            <button class="action-card" data-jump="settings">
+              <div class="action-card-title">Startup &amp; Folders <span class="mono" style="color:var(--subtle)">→</span></div>
+              <div class="action-card-desc">Pick a custom save folder, auto-embed thumbnails/subtitles, or launch with Windows.</div>
+            </button>
+          </div>
+        </div>
+
+        <div id="searchResultsWrap" style="display:none">
+          <div class="results-bar">
+            <span class="mono" style="font-size:12.5px;color:var(--muted)" id="resultsMeta">Results</span>
+            <button class="btn btn-outline" style="height:30px" id="backHomeBtn">Back to Home</button>
+          </div>
+          <div class="result-grid" id="searchGrid"></div>
         </div>
       </section>
 
-      <!-- DOWNLOADS -->
+      <!-- QUEUE -->
       <section class="view" id="view-downloads">
         <div class="toolbar">
-          <span class="mono" style="font-size:13px;color:var(--muted)" id="queueSummary">Queue</span>
-          <button class="btn-sm btn-outline" id="clearFinishedBtn">Clear finished</button>
+          <div style="display:flex;align-items:center;gap:12px">
+            <span class="mono" style="font-size:13px;color:var(--muted)" id="queueSummary">Queue</span>
+            <span class="mono" style="font-size:12.5px;color:var(--success)" id="queueTotalSpeed"></span>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button class="btn btn-outline" id="pauseAllBtn">Pause all</button>
+            <button class="btn btn-outline" id="resumeAllBtn">Resume all</button>
+            <button class="btn btn-outline" id="clearFinishedBtn">Clear finished</button>
+          </div>
         </div>
-        <div class="row-list" id="queueList"></div>
-        <div class="empty" id="queueEmpty" style="display:none"><p>Download queue is empty</p></div>
+        <div id="queueList"></div>
+        <div class="empty" id="queueEmpty" style="display:none">Download queue is empty — search a video or use Batch / Playlist.</div>
+      </section>
+
+      <!-- BATCH / PLAYLIST -->
+      <section class="view" id="view-batch">
+        <div class="panel">
+          <div class="panel-head">
+            <span class="panel-title">Paste a playlist URL or multiple links (one per line)</span>
+            <span class="mono" style="font-size:11.5px;color:var(--subtle)">Up to 100 items</span>
+          </div>
+          <textarea class="batch-ta mono" id="batchInput" placeholder="https://www.youtube.com/playlist?list=...&#10;https://www.youtube.com/watch?v=...&#10;https://www.youtube.com/watch?v=..."></textarea>
+          <div style="display:flex;align-items:center;gap:10px;margin-top:12px;flex-wrap:wrap">
+            <button class="btn btn-primary" id="batchLoadBtn">Load links</button>
+            <select id="batchFormat" class="inline-input" style="width:150px">
+              <option value="1080">1080p MP4</option>
+              <option value="720">720p MP4</option>
+              <option value="480">480p MP4</option>
+              <option value="best">4K / Best MP4</option>
+              <option value="audio_mp3">MP3 320k</option>
+              <option value="audio_m4a">M4A Audio</option>
+            </select>
+            <button class="btn btn-outline" id="batchSelectAllBtn" style="display:none">Toggle all</button>
+            <button class="btn btn-accent-soft" id="batchEnqueueBtn" style="display:none;margin-left:auto">Download selected</button>
+          </div>
+        </div>
+        <div id="batchResults" style="margin-top:14px"></div>
       </section>
 
       <!-- LIBRARY -->
@@ -250,90 +494,152 @@
             <button class="chip" data-filter="video">Video</button>
             <button class="chip" data-filter="audio">Audio</button>
           </div>
-          <button class="btn-sm btn-outline" id="refreshLibBtn">Refresh</button>
+          <div style="display:flex;gap:8px;align-items:center">
+            <input class="inline-input" id="libSearch" placeholder="Filter saved files…" />
+            <button class="btn btn-outline" id="refreshLibBtn">Refresh</button>
+          </div>
         </div>
-        <div class="row-list" id="libList"></div>
-        <div class="empty" id="libEmpty" style="display:none"><p>No saved media yet</p></div>
+        <div id="libList"></div>
+        <div class="empty" id="libEmpty" style="display:none">No saved media yet.</div>
       </section>
 
       <!-- SETTINGS -->
       <section class="view" id="view-settings">
-        <div class="settings-wrap">
-          <div class="setting-row" style="flex-direction:column;align-items:flex-start;gap:10px">
-            <div>
-              <div class="setting-label">Default quality</div>
-              <div class="setting-desc">Pre-selected when downloading videos</div>
+        <div class="settings-grid">
+          <div class="panel">
+            <div class="panel-title" style="margin-bottom:6px">Downloads &amp; quality</div>
+            <div class="setting-row" style="flex-direction:column;align-items:flex-start;gap:10px">
+              <div>
+                <div class="setting-label">Default quality</div>
+                <div class="setting-desc">Pre-selected in the download picker</div>
+              </div>
+              <div class="chips" id="defaultQualityChips">
+                <button class="chip" data-q="best">4K/Best</button>
+                <button class="chip" data-q="1080">1080p</button>
+                <button class="chip" data-q="720">720p</button>
+                <button class="chip" data-q="480">480p</button>
+                <button class="chip" data-q="audio_mp3">MP3</button>
+                <button class="chip" data-q="audio_m4a">M4A</button>
+              </div>
             </div>
-            <div class="chips" id="defaultQualityChips">
-              <button class="chip" data-q="1080">1080p</button>
-              <button class="chip" data-q="720">720p</button>
-              <button class="chip" data-q="480">480p</button>
-              <button class="chip" data-q="best">Best</button>
-              <button class="chip" data-q="audio_mp3">MP3</button>
-              <button class="chip" data-q="audio_m4a">M4A</button>
+
+            <div class="setting-row">
+              <div>
+                <div class="setting-label">Downloads folder</div>
+                <div class="setting-desc mono" id="downloadDirText">Downloads\KON Media</div>
+              </div>
+              <div style="display:flex;gap:6px">
+                <button class="btn btn-outline" id="browseFolderBtn">Browse…</button>
+                <button class="btn btn-outline" id="openFolderBtn">Open</button>
+              </div>
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <div class="setting-label">Simultaneous downloads</div>
+                <div class="setting-desc">How many videos run at once (1–4)</div>
+              </div>
+              <select id="concurrencySel" class="inline-input" style="width:74px">
+                <option value="1">1</option>
+                <option value="2">2</option>
+                <option value="3">3</option>
+                <option value="4">4</option>
+              </select>
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <div class="setting-label">Embed cover thumbnail</div>
+                <div class="setting-desc">Requires FFmpeg</div>
+              </div>
+              <label class="switch"><input type="checkbox" id="embedThumbToggle" /><span class="switch-track"></span></label>
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <div class="setting-label">Embed English subtitles</div>
+                <div class="setting-desc">Auto-adds captions when available (requires FFmpeg)</div>
+              </div>
+              <label class="switch"><input type="checkbox" id="embedSubsToggle" /><span class="switch-track"></span></label>
             </div>
           </div>
 
-          <div class="setting-row">
-            <div>
-              <div class="setting-label">Start with Windows</div>
-              <div class="setting-desc">Runs quietly in the background when you sign in to Windows</div>
+          <div style="display:flex;flex-direction:column;gap:16px">
+            <div class="panel">
+              <div class="panel-title" style="margin-bottom:6px">System &amp; engines</div>
+              <div class="setting-row">
+                <div>
+                  <div class="setting-label">Start with Windows</div>
+                  <div class="setting-desc">Launch quietly on sign-in (HKCU Run)</div>
+                </div>
+                <label class="switch"><input type="checkbox" id="startupToggle" /><span class="switch-track"></span></label>
+              </div>
+              <div class="setting-row">
+                <div>
+                  <div class="setting-label">yt-dlp engine</div>
+                  <div class="setting-desc mono" id="ytStatusDetail">Checking…</div>
+                </div>
+                <button class="btn btn-primary" id="updateEngineBtn">Update</button>
+              </div>
+              <div class="setting-row">
+                <div>
+                  <div class="setting-label">FFmpeg (1080p / 4K / MP3)</div>
+                  <div class="setting-desc mono" id="ffStatusDetail">Checking…</div>
+                </div>
+                <button class="btn btn-accent-soft" id="installFFBtn">Install</button>
+              </div>
             </div>
-            <label class="switch">
-              <input type="checkbox" id="startupToggle" />
-              <span class="switch-track"></span>
-            </label>
-          </div>
 
-          <div class="setting-row">
-            <div>
-              <div class="setting-label">Downloads folder</div>
-              <div class="setting-desc mono" id="downloadDirText">Downloads\KON Media</div>
-            </div>
-            <button class="btn-sm btn-outline" id="openFolderBtn">Open</button>
-          </div>
-
-          <div class="setting-row">
-            <div>
-              <div class="setting-label">Engine (yt-dlp)</div>
-              <div class="setting-desc mono" id="engineDetailText">Checking</div>
-            </div>
-            <button class="btn-sm btn-solid-sm" id="updateEngineBtn">Update</button>
-          </div>
-
-          <div class="pk-card">
-            <img src="pk-intelligence.png" alt="PK Intelligence" />
-            <div>
-              <div style="font-size:12px;color:var(--subtle)">Made by</div>
-              <div style="font-size:15px;font-weight:600;margin-top:2px">PK Intelligence</div>
-              <div class="mono" style="font-size:11.5px;color:var(--muted);margin-top:2px" id="aboutVersion">KON Media Windows v1.0.0</div>
+            <div class="pk-box">
+              <img src="/pk-intelligence.png" alt="PK Intelligence" />
+              <div>
+                <div style="font-size:11.5px;color:var(--subtle)">Made by</div>
+                <div style="font-size:15px;font-weight:600;margin-top:1px">PK Intelligence</div>
+                <div class="mono" style="font-size:11.5px;color:var(--muted);margin-top:2px" id="aboutVerText">KON Media Windows v2.0.0</div>
+              </div>
             </div>
           </div>
         </div>
       </section>
     </main>
   </div>
+
+  <!-- Persistent Mini Player -->
+  <div class="mini-player" id="miniPlayer">
+    <button class="btn btn-outline" style="height:30px;width:30px;padding:0" id="mpToggle">▶</button>
+    <div class="mp-title" id="mpTitle">—</div>
+    <span class="mono" style="font-size:11px;color:var(--subtle)" id="mpTime">0:00</span>
+    <input type="range" class="mp-seek" id="mpSeek" min="0" max="100" value="0" />
+    <span class="mono" style="font-size:11px;color:var(--subtle)" id="mpDur">0:00</span>
+    <button class="btn btn-outline" style="height:30px" id="mpExpand">Expand</button>
+    <button class="btn-icon" id="mpClose">×</button>
+  </div>
 </div>
 
-<!-- Format Picker Modal -->
+<!-- Format Picker -->
 <div class="backdrop" id="formatBackdrop">
   <div class="modal">
     <h3 id="fmtTitle">Download</h3>
     <div style="font-size:12px;color:var(--muted);margin-bottom:14px" id="fmtMeta"></div>
     <div class="chips" id="fmtChips"></div>
+    <div class="modal-opts">
+      <label><input type="checkbox" id="optThumb" /> Embed thumbnail</label>
+      <label><input type="checkbox" id="optSubs" /> Embed English subs</label>
+    </div>
     <div class="modal-foot">
-      <button class="btn-sm btn-outline" id="fmtCancel">Cancel</button>
-      <button class="btn-sm btn-outline" id="fmtWatch">Watch</button>
-      <button class="btn-sm btn-solid-sm" id="fmtDownload">Download</button>
+      <button class="btn btn-outline" id="fmtCancel">Cancel</button>
+      <button class="btn btn-outline" id="fmtWatch">Watch</button>
+      <button class="btn btn-primary" id="fmtDownload">Download</button>
     </div>
   </div>
 </div>
 
-<!-- Built-in Cinema Player -->
+<!-- Fullscreen Cinema Player -->
 <div class="player-modal" id="playerModal">
   <div class="player-top">
     <div class="player-title" id="playerTitle">Playing</div>
-    <button class="btn-sm btn-outline" id="playerClose">Close</button>
+    <button class="btn btn-outline" id="playerMinBtn">Minimize</button>
+    <button class="btn btn-outline" id="playerClose">Close</button>
   </div>
   <div class="player-stage">
     <video id="videoEl" controls playsinline></video>
@@ -349,9 +655,9 @@
         <option value="2">2x</option>
       </select>
     </label>
-    <button class="btn-sm btn-outline" id="playerLoop">Loop: Off</button>
-    <button class="btn-sm btn-outline" id="playerPip">PiP</button>
-    <span style="margin-left:auto" class="mono">Space play · ←/→ 10s · F fullscreen · Esc close</span>
+    <button class="btn btn-outline" style="height:28px" id="playerLoop">Loop: Off</button>
+    <button class="btn btn-outline" style="height:28px" id="playerPip">PiP</button>
+    <span style="margin-left:auto" class="mono">Space play · ←/→ 10s · M mute · F fullscreen · Esc close</span>
   </div>
 </div>
 
@@ -359,61 +665,48 @@
 
 <script>
 const DEFAULT_FORMATS = [
+  { id: 'best', label: '4K / Best MP4', ext: 'mp4', isAudio: false, formatSelector: 'bestvideo[vcodec^=avc1]+bestaudio[acodec^=mp4a]/bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best[ext=mp4]/best' },
   { id: '1080', label: '1080p MP4', ext: 'mp4', isAudio: false, formatSelector: 'bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=1080]+bestaudio/best[height<=1080][ext=mp4]/best[height<=1080]/best' },
   { id: '720', label: '720p MP4', ext: 'mp4', isAudio: false, formatSelector: 'bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=720]+bestaudio/best[height<=720][ext=mp4]/best[height<=720]/best' },
   { id: '480', label: '480p MP4', ext: 'mp4', isAudio: false, formatSelector: 'bestvideo[height<=480][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=480]+bestaudio/best[height<=480][ext=mp4]/best[height<=480]/best' },
-  { id: 'best', label: 'Best MP4', ext: 'mp4', isAudio: false, formatSelector: 'bestvideo[vcodec^=avc1]+bestaudio[acodec^=mp4a]/bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best[ext=mp4]/best' },
-  { id: 'audio_mp3', label: 'Audio MP3', ext: 'mp3', isAudio: true, formatSelector: 'bestaudio/best' },
-  { id: 'audio_m4a', label: 'Audio M4A', ext: 'm4a', isAudio: true, formatSelector: 'bestaudio[ext=m4a]/bestaudio/best' },
+  { id: 'audio_mp3', label: 'MP3 320k', ext: 'mp3', isAudio: true, formatSelector: 'bestaudio/best' },
+  { id: 'audio_m4a', label: 'M4A Audio', ext: 'm4a', isAudio: true, formatSelector: 'bestaudio[ext=m4a]/bestaudio/best' },
 ];
 
 let state = {
-  view: 'search',
+  view: 'home',
   libFilter: 'all',
-  settings: { defaultQuality: '720', autoStartup: false, downloadDir: '' },
+  libAll: [],
+  settings: { defaultQuality: '1080', maxConcurrent: 2, embedThumb: true, embedSubs: false, autoStartup: false },
   pickerItem: null,
   pickerFormat: DEFAULT_FORMATS[1],
-  pollTimer: null,
+  batchEntries: [],
+  lastClipUrl: '',
+  dismissedClipUrl: '',
 };
 
 const $ = id => document.getElementById(id);
+const esc = s => String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 function toast(msg) {
   const el = $('toast');
   el.textContent = msg;
   el.classList.add('show');
   clearTimeout(toast._t);
-  toast._t = setTimeout(() => el.classList.remove('show'), 2600);
+  toast._t = setTimeout(() => el.classList.remove('show'), 2800);
 }
-
 function fmtDur(sec) {
   sec = Math.max(0, Math.floor(sec || 0));
   if (!sec) return '';
   const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
   return h > 0 ? `${h}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}` : `${m}:${String(s).padStart(2,'0')}`;
 }
-
 function fmtSize(b) {
-  if (!b) return '';
+  if (!b) return '0 MB';
   if (b < 1024*1024) return (b/1024).toFixed(0) + ' KB';
   if (b < 1024*1024*1024) return (b/(1024*1024)).toFixed(1) + ' MB';
   return (b/(1024*1024*1024)).toFixed(2) + ' GB';
 }
-
-function switchView(name) {
-  state.view = name;
-  document.querySelectorAll('.nav-btn').forEach(b => b.classList.toggle('active', b.dataset.view === name));
-  document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === 'view-' + name));
-  const isSearch = name === 'search';
-  $('searchBarWrap').style.display = isSearch ? 'flex' : 'none';
-  $('topPageTitle').style.display = isSearch ? 'none' : 'block';
-  $('topPageTitle').textContent = name[0].toUpperCase() + name.slice(1);
-  if (name === 'downloads') loadJobs();
-  if (name === 'library') loadLibrary();
-  if (name === 'settings') loadSettings();
-}
-
-document.querySelectorAll('.nav-btn').forEach(b => b.onclick = () => switchView(b.dataset.view));
 
 async function api(path, opts) {
   const res = await fetch(path, opts);
@@ -422,43 +715,162 @@ async function api(path, opts) {
   return data;
 }
 
+function switchView(name) {
+  state.view = name;
+  document.querySelectorAll('.nav-btn').forEach(b => b.classList.toggle('active', b.dataset.view === name));
+  document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === 'view-' + name));
+  const isHome = name === 'home';
+  $('topSearchWrap').style.display = isHome ? 'flex' : 'none';
+  $('topPageTitle').style.display = isHome ? 'none' : 'block';
+  const titles = { downloads: 'Download Queue', batch: 'Batch & Playlist', library: 'Library', settings: 'Settings' };
+  $('topPageTitle').textContent = titles[name] || name;
+  if (name === 'home') loadDashboard();
+  if (name === 'downloads') loadJobs();
+  if (name === 'library') loadLibrary();
+  if (name === 'settings') loadSettings();
+}
+document.querySelectorAll('.nav-btn').forEach(b => b.onclick = () => switchView(b.dataset.view));
+document.querySelectorAll('[data-jump]').forEach(b => b.onclick = () => switchView(b.dataset.jump));
+$('homeViewLibBtn').onclick = () => switchView('library');
+$('backHomeBtn').onclick = () => {
+  $('searchResultsWrap').style.display = 'none';
+  $('homeDashboard').style.display = 'block';
+  loadDashboard();
+};
+
+function shortPath(p) {
+  if (!p) return 'KON Media';
+  const parts = p.split(/[\\/]+/).filter(Boolean);
+  return parts.length >= 2 ? parts.slice(-2).join(p.includes('\\') ? '\\' : '/') : p;
+}
+
+async function loadDashboard() {
+  try {
+    const d = await api('/api/dashboard');
+    $('statActive').textContent = d.activeCount;
+    $('statSpeed').textContent = d.activeCount > 0 && d.totalSpeedBps > 0 ? d.totalSpeedText : (d.pausedCount > 0 ? `${d.pausedCount} paused` : 'Idle');
+    $('statFiles').textContent = d.library.totalFiles;
+    $('statSplit').textContent = `${d.library.videoCount} video · ${d.library.audioCount} audio`;
+    $('statStorage').textContent = fmtSize(d.library.totalBytes);
+    $('statFolderPath').textContent = shortPath(d.downloadDir);
+    $('statFolderPath').title = d.downloadDir || '';
+    $('statEngine').textContent = d.engineReady ? (d.engineVersion || 'Ready') : d.engineStatus;
+    $('statFFmpeg').textContent = d.ffmpegReady ? 'FFmpeg: Ready' : (d.ffmpegBusy ? `FFmpeg: ${d.ffmpegPct || 0}%` : ('FFmpeg: ' + d.ffmpegStatus));
+    $('statInstallFF').style.display = d.ffmpegReady || d.ffmpegBusy ? 'none' : 'inline-block';
+
+    // Show FFmpeg setup notice on Home only when missing (hide once installed)
+    $('ffBanner').classList.toggle('show', !d.ffmpegReady);
+    $('ffBannerBtn').disabled = !!d.ffmpegBusy;
+    $('ffBannerBtn').textContent = d.ffmpegBusy ? `Installing ${d.ffmpegPct || 0}%` : 'Install FFmpeg';
+
+    // Sidebar status dots
+    $('ytDot').className = 'dot ' + (d.engineReady ? 'ok' : 'warn');
+    $('ytSideText').textContent = d.engineReady ? ('yt-dlp ' + (d.engineVersion || 'ok')) : ('yt-dlp: ' + d.engineStatus);
+    $('ffDot').className = 'dot ' + (d.ffmpegReady ? 'ok' : 'warn');
+    $('ffSideText').textContent = d.ffmpegReady ? 'FFmpeg ready' : (d.ffmpegBusy ? `FFmpeg ${d.ffmpegPct || 0}%` : ('FFmpeg: ' + d.ffmpegStatus));
+    $('ytStatusDetail').textContent = d.engineReady ? ('Ready · ' + (d.engineVersion || 'installed')) : d.engineStatus;
+    $('ffStatusDetail').textContent = d.ffmpegReady ? 'Installed (1080p / 4K / MP3 ready)' : (d.ffmpegBusy ? `Downloading ${d.ffmpegPct || 0}%…` : d.ffmpegStatus);
+    $('installFFBtn').textContent = d.ffmpegReady ? 'Reinstall' : (d.ffmpegBusy ? `${d.ffmpegPct || 0}%` : 'Install');
+    $('installFFBtn').disabled = !!d.ffmpegBusy;
+
+    // Nav queue badge + live topbar speed
+    const badge = $('navQueueBadge');
+    if (d.activeCount > 0) {
+      badge.style.display = 'inline-block';
+      badge.className = 'nav-badge live mono';
+      badge.textContent = d.activeCount;
+      $('topLiveSpeed').style.display = d.totalSpeedBps > 0 ? 'inline-block' : 'none';
+      $('topLiveSpeed').textContent = d.totalSpeedText;
+    } else if (d.pausedCount > 0) {
+      badge.style.display = 'inline-block';
+      badge.className = 'nav-badge mono';
+      badge.textContent = d.pausedCount;
+      $('topLiveSpeed').style.display = 'none';
+    } else {
+      badge.style.display = 'none';
+      $('topLiveSpeed').style.display = 'none';
+    }
+
+    // Recent searches
+    const rs = d.recentSearches || [];
+    $('recentSearchesWrap').style.display = rs.length ? 'block' : 'none';
+    $('recentSearches').innerHTML = '';
+    rs.forEach(q => {
+      const b = document.createElement('button');
+      b.className = 'chip';
+      b.textContent = q;
+      b.onclick = () => { $('searchInput').value = q; runSearch(); };
+      $('recentSearches').appendChild(b);
+    });
+
+    // Recent files
+    const rf = d.library.recent || [];
+    const rfWrap = $('recentFilesList');
+    if (!rf.length) {
+      rfWrap.innerHTML = '<div class="empty" style="padding:28px 0">No saved files yet</div>';
+    } else {
+      rfWrap.innerHTML = '';
+      rf.forEach(it => {
+        const row = document.createElement('div');
+        row.className = 'mini-row';
+        row.innerHTML = `<div class="mini-icon">${it.isVideo ? '▶' : '♪'}</div><div class="mini-name"></div><span class="mini-meta mono">${fmtSize(it.sizeBytes)}</span>`;
+        row.querySelector('.mini-name').textContent = it.name;
+        row.onclick = () => openPlayer(it.streamUrl, it.name);
+        rfWrap.appendChild(row);
+      });
+    }
+  } catch {}
+}
+
+document.querySelectorAll('#quickCats .chip').forEach(c => {
+  c.onclick = () => { $('searchInput').value = c.dataset.q; runSearch(); };
+});
+$('clearRecentBtn').onclick = async () => {
+  await api('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ clearRecentSearches: true }) });
+  loadDashboard();
+};
+
 async function runSearch() {
   const q = $('searchInput').value.trim();
   if (!q) return;
+  switchView('home');
   if (/^https?:\/\//i.test(q)) {
-    $('searchProgress').classList.add('show');
-    try {
-      const info = await api('/api/info?url=' + encodeURIComponent(q));
-      openPicker(info);
-    } catch (e) {
-      toast(e.message);
-    } finally {
-      $('searchProgress').classList.remove('show');
-    }
-    return;
-  }
-
-  $('searchProgress').classList.add('show');
-  $('searchEmpty').style.display = 'none';
-  $('searchGrid').innerHTML = '';
-  try {
-    const data = await api('/api/search?q=' + encodeURIComponent(q) + '&limit=18');
-    const results = data.results || [];
-    if (!results.length) {
-      $('searchEmpty').style.display = 'flex';
-      $('searchEmptyText').textContent = 'No results found';
+    if (/list=|\/playlist/i.test(q)) {
+      $('batchInput').value = q;
+      switchView('batch');
+      loadBatchLinks();
       return;
     }
-    renderSearch(results);
+    handleURL(q);
+    return;
+  }
+  $('searchProgress').classList.add('show');
+  $('homeDashboard').style.display = 'none';
+  $('searchResultsWrap').style.display = 'block';
+  $('resultsMeta').textContent = `Searching "${q}"…`;
+  $('searchGrid').innerHTML = '';
+  try {
+    const data = await api('/api/search?q=' + encodeURIComponent(q) + '&limit=20');
+    const results = data.results || [];
+    $('resultsMeta').textContent = `${results.length} results for "${q}"`;
+    renderResults(results);
   } catch (e) {
-    $('searchEmpty').style.display = 'flex';
-    $('searchEmptyText').textContent = e.message;
+    $('resultsMeta').textContent = e.message;
   } finally {
     $('searchProgress').classList.remove('show');
   }
 }
 
-function renderSearch(items) {
+async function handleURL(url) {
+  $('searchProgress').classList.add('show');
+  try {
+    const info = await api('/api/info?url=' + encodeURIComponent(url));
+    openPicker(info);
+  } catch (e) { toast(e.message); }
+  finally { $('searchProgress').classList.remove('show'); }
+}
+
+function renderResults(items) {
   const grid = $('searchGrid');
   grid.innerHTML = '';
   items.forEach(item => {
@@ -467,21 +879,21 @@ function renderSearch(items) {
     const dur = fmtDur(item.durationSec);
     card.innerHTML = `
       <div class="thumb-wrap">
-        <img src="${item.thumbnailUrl || ''}" loading="lazy" alt="" />
+        <img src="${esc(item.thumbnailUrl)}" loading="lazy" alt="" />
         ${dur ? `<span class="dur-tag mono">${dur}</span>` : ''}
       </div>
       <div class="film-title"></div>
       <div class="film-foot">
         <span class="film-meta"></span>
-        <button class="btn-sm btn-outline btn-watch">Watch</button>
-        <button class="btn-sm btn-solid-sm btn-get">Get</button>
+        <button class="btn btn-outline" style="height:30px;padding:0 10px">Watch</button>
+        <button class="btn btn-primary" style="height:30px;padding:0 12px">Get</button>
       </div>
     `;
     card.querySelector('.film-title').textContent = item.title;
     card.querySelector('.film-meta').textContent = item.uploader || '';
     card.querySelector('.thumb-wrap').onclick = () => openPicker({ ...item, formats: DEFAULT_FORMATS });
-    card.querySelector('.btn-get').onclick = () => openPicker({ ...item, formats: DEFAULT_FORMATS });
-    card.querySelector('.btn-watch').onclick = () => watchOnline(item.url, item.title, false);
+    card.querySelector('.btn-primary').onclick = () => openPicker({ ...item, formats: DEFAULT_FORMATS });
+    card.querySelector('.btn-outline').onclick = () => watchOnline(item.url, item.title, false);
     grid.appendChild(card);
   });
 }
@@ -491,7 +903,9 @@ function openPicker(info) {
   const formats = (info.formats && info.formats.length) ? info.formats : DEFAULT_FORMATS;
   state.pickerFormat = formats.find(f => f.id === state.settings.defaultQuality) || formats[0];
   $('fmtTitle').textContent = info.title || 'Download';
-  $('fmtMeta').textContent = [info.uploader, fmtDur(info.durationSec)].filter(Boolean).join(' · ');
+  $('fmtMeta').textContent = [info.uploader, fmtDur(info.durationSec)].filter(Boolean).join(' · ') || info.url;
+  $('optThumb').checked = !!state.settings.embedThumb;
+  $('optSubs').checked = !!state.settings.embedSubs;
   const wrap = $('fmtChips');
   wrap.innerHTML = '';
   formats.forEach(f => {
@@ -507,7 +921,6 @@ function openPicker(info) {
   });
   $('formatBackdrop').classList.add('open');
 }
-
 $('fmtCancel').onclick = () => $('formatBackdrop').classList.remove('open');
 $('fmtWatch').onclick = () => {
   if (!state.pickerItem) return;
@@ -522,33 +935,33 @@ $('fmtDownload').onclick = async () => {
     await api('/api/downloads', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url: it.url, title: it.title, thumbnailUrl: it.thumbnailUrl || '', format: fmt })
+      body: JSON.stringify({
+        url: it.url, title: it.title, thumbnailUrl: it.thumbnailUrl || '',
+        format: fmt, embedThumb: $('optThumb').checked, embedSubs: $('optSubs').checked
+      })
     });
     $('formatBackdrop').classList.remove('open');
     switchView('downloads');
-  } catch (e) {
-    toast(e.message);
-  }
+  } catch (e) { toast(e.message); }
 };
 
 async function watchOnline(url, title, isAudio) {
-  toast('Loading stream…');
+  toast('Resolving stream…');
   try {
-    const data = await api('/api/stream?url=' + encodeURIComponent(url) + '&audio=' + (isAudio ? '1' : '0'));
-    openPlayer(data.streamUrl, title || data.title);
-  } catch (e) {
-    toast(e.message);
-  }
+    const d = await api('/api/stream?url=' + encodeURIComponent(url) + '&audio=' + (isAudio ? '1' : '0'));
+    openPlayer(d.streamUrl, title || d.title);
+  } catch (e) { toast(e.message); }
 }
 
+// Queue
 async function loadJobs() {
   try {
     const data = await api('/api/downloads');
     const jobs = data.jobs || [];
     const active = jobs.filter(j => j.status === 'queued' || j.status === 'downloading' || j.status === 'merging').length;
-    $('navQueueCount').textContent = active > 0 ? active : '';
-    $('queueSummary').textContent = active > 0 ? `Queue · ${active} active` : 'Queue';
-    $('queueEmpty').style.display = jobs.length ? 'none' : 'flex';
+    $('queueSummary').textContent = active > 0 ? `${active} active · ${jobs.length} total` : `${jobs.length} in queue`;
+    $('queueTotalSpeed').textContent = data.totalSpeedBps > 0 ? data.totalSpeedText : '';
+    $('queueEmpty').style.display = jobs.length ? 'none' : 'block';
     const list = $('queueList');
     list.innerHTML = '';
     jobs.forEach(j => {
@@ -556,234 +969,351 @@ async function loadJobs() {
       row.className = 'job-row';
       const pct = Math.max(0, Math.min(100, j.progress || 0));
       const fillCls = j.status === 'paused' ? 'paused' : j.status === 'completed' ? 'done' : j.status === 'failed' ? 'failed' : '';
-      const statusColor = j.status === 'paused' ? 'var(--warning)' : j.status === 'completed' ? 'var(--success)' : j.status === 'failed' ? 'var(--danger)' : 'var(--text)';
-      const statusLabel = j.status === 'completed' ? 'Saved' : j.status === 'merging' ? 'Saving' : j.status[0].toUpperCase() + j.status.slice(1);
+      const color = j.status === 'paused' ? 'var(--warning)' : j.status === 'completed' ? 'var(--success)' : j.status === 'failed' ? 'var(--danger)' : 'var(--text)';
+      const label = j.status === 'completed' ? 'Saved' : j.status === 'merging' ? 'Saving' : j.status[0].toUpperCase() + j.status.slice(1);
       const btns = [];
-      if (j.status === 'downloading' || j.status === 'queued') btns.push(`<button class="btn-sm btn-outline" data-act="pause">Pause</button>`);
-      if (j.status === 'paused') btns.push(`<button class="btn-sm btn-solid-sm" data-act="resume">Resume</button>`);
-      if (j.status === 'downloading' || j.status === 'queued' || j.status === 'paused' || j.status === 'merging') btns.push(`<button class="btn-sm btn-outline" data-act="cancel">Cancel</button>`);
-      if (j.status === 'failed' || j.status === 'cancelled') btns.push(`<button class="btn-sm btn-outline" data-act="retry">Retry</button>`);
-      if (j.status === 'completed' && j.outputName) btns.push(`<button class="btn-sm btn-solid-sm" data-play="${encodeURIComponent(j.outputName)}">Watch</button>`);
-      if (j.status === 'completed' && j.outputName) btns.push(`<button class="btn-sm btn-outline" data-reveal="${encodeURIComponent(j.outputName)}">Folder</button>`);
-      if (j.status === 'completed' || j.status === 'failed' || j.status === 'cancelled') btns.push(`<button class="btn-sm btn-outline" data-act="dismiss">Dismiss</button>`);
+      if (j.status === 'downloading' || j.status === 'queued') btns.push('<button class="btn btn-outline" style="height:30px" data-act="pause">Pause</button>');
+      if (j.status === 'paused') btns.push('<button class="btn btn-primary" style="height:30px" data-act="resume">Resume</button>');
+      if (['downloading','queued','paused','merging'].includes(j.status)) btns.push('<button class="btn btn-outline" style="height:30px" data-act="cancel">Cancel</button>');
+      if (j.status === 'failed' || j.status === 'cancelled') btns.push('<button class="btn btn-outline" style="height:30px" data-act="retry">Retry</button>');
+      if (j.status === 'completed' && j.outputName) {
+        btns.push(`<button class="btn btn-primary" style="height:30px" data-play="${encodeURIComponent(j.outputName)}">Watch</button>`);
+        btns.push(`<button class="btn btn-outline" style="height:30px" data-rev="${encodeURIComponent(j.outputName)}">Folder</button>`);
+      }
+      if (['completed','failed','cancelled'].includes(j.status)) btns.push('<button class="btn btn-outline" style="height:30px" data-act="dismiss">Dismiss</button>');
       row.innerHTML = `
         <div class="job-head">
-          ${j.thumbnailUrl ? `<img class="job-thumb" src="${j.thumbnailUrl}" alt="" />` : `<div class="job-thumb"></div>`}
+          ${j.thumbnailUrl ? `<img class="job-thumb" src="${esc(j.thumbnailUrl)}" alt="" />` : `<div class="job-thumb"></div>`}
           <div class="job-info">
             <div class="job-title"></div>
             <div class="job-sub">
-              <span class="badge mono">${(j.format && j.format.ext || 'MP4').toUpperCase()}</span>
-              <span style="color:${statusColor};font-weight:500">${statusLabel}</span>
-              <span class="mono" style="margin-left:auto;color:${statusColor}">${pct > 0 || j.status === 'completed' ? pct.toFixed(pct < 10 && pct > 0 ? 1 : 0) + '%' : ''}</span>
+              <span class="tag mono">${esc((j.format && j.format.ext || 'mp4').toUpperCase())}</span>
+              <span style="color:${color};font-weight:500">${label}</span>
+              <span class="mono" style="margin-left:auto;color:${color}">${pct > 0 || j.status === 'completed' ? pct.toFixed(pct > 0 && pct < 10 ? 1 : 0) + '%' : ''}</span>
             </div>
           </div>
         </div>
         <div class="track"><div class="track-fill ${fillCls}" style="width:${pct}%"></div></div>
         <div class="job-foot">
-          <span class="mono" style="color:var(--success)">${j.speedText && j.status === 'downloading' ? j.speedText : ''}</span>
-          <span class="mono" style="color:var(--muted);flex:1">${j.status === 'failed' ? (j.error || 'Failed') : (j.etaText ? j.etaText + ' left' : (j.status === 'paused' ? 'Paused — click Resume to continue' : (j.outputName || (j.speedText && j.status !== 'downloading' ? j.speedText : ''))))}</span>
+          <span class="mono" style="color:var(--success)">${j.status === 'downloading' && j.speedText ? esc(j.speedText) : ''}</span>
+          <span class="mono" style="color:var(--muted);flex:1;min-width:120px">${esc(j.status === 'failed' ? (j.error || 'Error') : (j.etaText ? j.etaText + ' left' : (j.status === 'paused' ? 'Paused — click Resume' : (j.outputName || j.speedText || ''))))}</span>
           ${btns.join('')}
         </div>
       `;
       row.querySelector('.job-title').textContent = j.title;
-      row.querySelectorAll('[data-act]').forEach(btn => {
-        btn.onclick = async () => {
-          await api('/api/downloads/action', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ id: j.id, action: btn.dataset.act })
-          });
-          loadJobs();
-        };
+      row.querySelectorAll('[data-act]').forEach(btn => btn.onclick = async () => {
+        await api('/api/downloads/action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: j.id, action: btn.dataset.act }) });
+        loadJobs(); loadDashboard();
       });
-      const playBtn = row.querySelector('[data-play]');
-      if (playBtn) playBtn.onclick = () => {
-        const name = decodeURIComponent(playBtn.dataset.play);
-        openPlayer('/api/library/file?name=' + encodeURIComponent(name), name);
-      };
-      const revBtn = row.querySelector('[data-reveal]');
-      if (revBtn) revBtn.onclick = () => revealFile(decodeURIComponent(revBtn.dataset.reveal));
+      const play = row.querySelector('[data-play]');
+      if (play) play.onclick = () => { const n = decodeURIComponent(play.dataset.play); openPlayer('/api/library/file?name=' + encodeURIComponent(n), n); };
+      const rev = row.querySelector('[data-rev]');
+      if (rev) rev.onclick = () => revealFile(decodeURIComponent(rev.dataset.rev));
       list.appendChild(row);
     });
   } catch {}
 }
+$('pauseAllBtn').onclick = () => api('/api/downloads/action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'pause_all' }) }).then(() => { loadJobs(); loadDashboard(); });
+$('resumeAllBtn').onclick = () => api('/api/downloads/action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'resume_all' }) }).then(() => { loadJobs(); loadDashboard(); });
+$('clearFinishedBtn').onclick = () => api('/api/downloads/action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'clear' }) }).then(() => { loadJobs(); loadDashboard(); });
 
-$('clearFinishedBtn').onclick = async () => {
-  await api('/api/downloads/action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'clear' }) });
-  loadJobs();
+// Batch
+function updateBatchCount() {
+  const n = $('batchResults').querySelectorAll('input[type=checkbox]:checked').length;
+  $('batchEnqueueBtn').textContent = n ? `Download ${n} selected` : 'Download selected';
+  $('batchEnqueueBtn').disabled = n === 0;
+}
+async function loadBatchLinks() {
+  const text = $('batchInput').value.trim();
+  if (!text) return toast('Paste links or a playlist URL first');
+  $('batchLoadBtn').disabled = true;
+  $('batchLoadBtn').textContent = 'Loading…';
+  try {
+    const d = await api('/api/batch/expand', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
+    state.batchEntries = d.entries || [];
+    const wrap = $('batchResults');
+    wrap.innerHTML = '';
+    if (!state.batchEntries.length) {
+      $('batchEnqueueBtn').style.display = 'none';
+      $('batchSelectAllBtn').style.display = 'none';
+      return;
+    }
+    state.batchEntries.forEach((ent, idx) => {
+      const div = document.createElement('div');
+      div.className = 'batch-item';
+      div.innerHTML = `<input type="checkbox" checked data-idx="${idx}" /><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span><span class="mono" style="font-size:11.5px;color:var(--subtle)">${fmtDur(ent.durationSec)}</span>`;
+      div.querySelector('span').textContent = ent.title || ent.url;
+      div.querySelector('input').onchange = updateBatchCount;
+      wrap.appendChild(div);
+    });
+    $('batchSelectAllBtn').style.display = 'inline-flex';
+    $('batchEnqueueBtn').style.display = 'inline-flex';
+    updateBatchCount();
+  } catch (e) { toast(e.message); }
+  finally { $('batchLoadBtn').disabled = false; $('batchLoadBtn').textContent = 'Load links'; }
+}
+$('batchLoadBtn').onclick = loadBatchLinks;
+$('batchSelectAllBtn').onclick = () => {
+  const cbs = [...$('batchResults').querySelectorAll('input[type=checkbox]')];
+  const allChecked = cbs.every(cb => cb.checked);
+  cbs.forEach(cb => { cb.checked = !allChecked; });
+  updateBatchCount();
+};
+$('batchEnqueueBtn').onclick = async () => {
+  const chosen = [];
+  $('batchResults').querySelectorAll('input[type=checkbox]:checked').forEach(cb => chosen.push(state.batchEntries[Number(cb.dataset.idx)]));
+  if (!chosen.length) return toast('Select at least one link');
+  try {
+    const r = await api('/api/batch/enqueue', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ entries: chosen, formatId: $('batchFormat').value }) });
+    toast(`Queued ${r.added} downloads`);
+    switchView('downloads');
+  } catch (e) { toast(e.message); }
 };
 
+// Library
 async function loadLibrary() {
   try {
-    const data = await api('/api/library?filter=' + state.libFilter);
-    const items = data.items || [];
-    $('libEmpty').style.display = items.length ? 'none' : 'flex';
-    const list = $('libList');
-    list.innerHTML = '';
-    items.forEach(it => {
-      const row = document.createElement('div');
-      row.className = 'lib-row';
-      row.innerHTML = `
-        <div class="lib-icon">${it.isVideo ? '▶' : '♪'}</div>
-        <div class="lib-info">
-          <div class="lib-name"></div>
-          <div class="lib-meta mono">${it.ext} · ${fmtSize(it.sizeBytes)}</div>
-        </div>
-        <button class="btn-sm btn-outline btn-folder">Folder</button>
-        <button class="btn-sm btn-outline btn-del">Delete</button>
-      `;
-      row.querySelector('.lib-name').textContent = it.name;
-      row.querySelector('.lib-icon').onclick = () => openPlayer(it.streamUrl, it.name);
-      row.querySelector('.lib-info').onclick = () => openPlayer(it.streamUrl, it.name);
-      row.querySelector('.btn-folder').onclick = () => revealFile(it.name);
-      row.querySelector('.btn-del').onclick = async () => {
-        await api('/api/library/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: it.name }) });
-        loadLibrary();
-      };
-      list.appendChild(row);
-    });
+    const d = await api('/api/library?filter=' + state.libFilter);
+    state.libAll = d.items || [];
+    renderLibrary();
   } catch {}
 }
-
-$('libFilterChips').querySelectorAll('.chip').forEach(c => {
-  c.onclick = () => {
-    state.libFilter = c.dataset.filter;
-    $('libFilterChips').querySelectorAll('.chip').forEach(x => x.classList.toggle('active', x === c));
-    loadLibrary();
-  };
+function renderLibrary() {
+  const q = $('libSearch').value.trim().toLowerCase();
+  const items = q ? state.libAll.filter(i => i.name.toLowerCase().includes(q)) : state.libAll;
+  $('libEmpty').style.display = items.length ? 'none' : 'block';
+  const list = $('libList');
+  list.innerHTML = '';
+  items.forEach(it => {
+    const row = document.createElement('div');
+    row.className = 'lib-row';
+    row.innerHTML = `
+      <div class="lib-tile">${it.isVideo ? '▶' : '♪'}</div>
+      <div class="lib-info"><div class="lib-name"></div><div class="lib-meta mono">${it.ext} · ${fmtSize(it.sizeBytes)}</div></div>
+      <button class="btn btn-outline" style="height:30px">Folder</button>
+      <button class="btn btn-outline" style="height:30px;color:var(--danger)">Delete</button>
+    `;
+    row.querySelector('.lib-name').textContent = it.name;
+    row.querySelector('.lib-tile').onclick = () => openPlayer(it.streamUrl, it.name);
+    row.querySelector('.lib-info').onclick = () => openPlayer(it.streamUrl, it.name);
+    const btns = row.querySelectorAll('button');
+    btns[0].onclick = () => revealFile(it.name);
+    btns[1].onclick = async () => {
+      await api('/api/library/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: it.name }) });
+      loadLibrary(); loadDashboard();
+    };
+    list.appendChild(row);
+  });
+}
+$('libSearch').oninput = renderLibrary;
+$('libFilterChips').querySelectorAll('.chip').forEach(c => c.onclick = () => {
+  state.libFilter = c.dataset.filter;
+  $('libFilterChips').querySelectorAll('.chip').forEach(x => x.classList.toggle('active', x === c));
+  loadLibrary();
 });
 $('refreshLibBtn').onclick = loadLibrary;
 
 async function revealFile(name) {
-  try {
-    await api('/api/library/reveal', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: name || '' }) });
-  } catch (e) { toast(e.message); }
+  try { await api('/api/library/reveal', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: name || '' }) }); }
+  catch (e) { toast(e.message); }
 }
+$('topOpenFolder').onclick = () => revealFile('');
+$('sideOpenFolder').onclick = () => revealFile('');
 $('openFolderBtn').onclick = () => revealFile('');
-$('openFolderTop').onclick = () => revealFile('');
 
+// Settings
 async function loadSettings() {
   try {
     const s = await api('/api/settings');
     state.settings = s;
     $('startupToggle').checked = !!s.autoStartup;
+    $('embedThumbToggle').checked = !!s.embedThumb;
+    $('embedSubsToggle').checked = !!s.embedSubs;
+    $('concurrencySel').value = String(s.maxConcurrent || 2);
+    $('quickFormatSel').value = s.defaultQuality || '1080';
+    $('batchFormat').value = s.defaultQuality || '1080';
     $('downloadDirText').textContent = s.downloadDir || '';
     $('defaultQualityChips').querySelectorAll('.chip').forEach(c => c.classList.toggle('active', c.dataset.q === s.defaultQuality));
   } catch {}
-  loadHealth();
+  loadDashboard();
 }
-
-async function loadHealth() {
+async function patchSettings(patch, okMsg) {
   try {
-    const h = await api('/api/health');
-    const dot = $('engineDot');
-    dot.className = 'status-dot ' + (h.engineReady ? 'ready' : 'busy');
-    const verText = h.engineVersion ? `yt-dlp ${h.engineVersion}` : h.engineStatus;
-    $('engineLabel').textContent = h.engineReady ? (h.engineVersion ? `Ready · ${h.engineVersion}` : 'Engine ready') : h.engineStatus;
-    $('engineDetailText').textContent = verText;
-    $('aboutVersion').textContent = `KON Media Windows v${h.version}`;
-    if (h.downloadDir) $('downloadDirText').textContent = h.downloadDir;
-  } catch {}
-}
-
-$('defaultQualityChips').querySelectorAll('.chip').forEach(c => {
-  c.onclick = async () => {
-    const q = c.dataset.q;
-    const s = await api('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ defaultQuality: q }) });
+    const s = await api('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch) });
     state.settings = s;
-    $('defaultQualityChips').querySelectorAll('.chip').forEach(x => x.classList.toggle('active', x.dataset.q === s.defaultQuality));
-    toast('Default quality saved');
-  };
-});
-
-$('startupToggle').onchange = async () => {
-  const enable = $('startupToggle').checked;
+    if (okMsg) toast(okMsg);
+    loadSettings();
+  } catch (e) { toast(e.message); loadSettings(); }
+}
+$('defaultQualityChips').querySelectorAll('.chip').forEach(c => c.onclick = () => patchSettings({ defaultQuality: c.dataset.q }, 'Default quality updated'));
+$('startupToggle').onchange = () => patchSettings({ autoStartup: $('startupToggle').checked }, $('startupToggle').checked ? 'Added to Windows startup' : 'Removed from Windows startup');
+$('embedThumbToggle').onchange = () => patchSettings({ embedThumb: $('embedThumbToggle').checked });
+$('embedSubsToggle').onchange = () => patchSettings({ embedSubs: $('embedSubsToggle').checked });
+$('concurrencySel').onchange = () => patchSettings({ maxConcurrent: Number($('concurrencySel').value) }, 'Concurrency updated');
+$('browseFolderBtn').onclick = async () => {
   try {
-    const s = await api('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ autoStartup: enable }) });
-    $('startupToggle').checked = !!s.autoStartup;
-    toast(s.autoStartup ? 'Added to Windows startup' : 'Removed from Windows startup');
-  } catch (e) {
-    $('startupToggle').checked = !enable;
-    toast(e.message);
-  }
+    const r = await api('/api/settings/browse-folder', { method: 'POST' });
+    if (!r.cancelled) { toast('Downloads folder updated'); loadSettings(); }
+  } catch (e) { toast(e.message); }
 };
-
 $('updateEngineBtn').onclick = async () => {
   $('updateEngineBtn').disabled = true;
-  $('engineDetailText').textContent = 'Updating…';
-  try {
-    const r = await api('/api/engine/update', { method: 'POST' });
-    $('engineDetailText').textContent = r.message || 'Updated';
-    toast(r.message || 'Engine updated');
-    loadHealth();
-  } catch (e) {
-    $('engineDetailText').textContent = e.message;
-    toast(e.message);
-  } finally {
-    $('updateEngineBtn').disabled = false;
-  }
+  $('ytStatusDetail').textContent = 'Updating…';
+  try { const r = await api('/api/engine/update', { method: 'POST' }); toast(r.message); loadDashboard(); }
+  catch (e) { toast(e.message); }
+  finally { $('updateEngineBtn').disabled = false; }
+};
+async function installFF() {
+  try { await api('/api/engine/ffmpeg', { method: 'POST' }); toast('Downloading FFmpeg in background…'); loadDashboard(); }
+  catch (e) { toast(e.message); }
+}
+$('installFFBtn').onclick = installFF;
+$('statInstallFF').onclick = installFF;
+$('ffBannerBtn').onclick = installFF;
+$('quitBtn').onclick = async () => {
+  try { await api('/api/quit', { method: 'POST' }); } catch {}
+  document.body.innerHTML = '<div style="display:flex;height:100vh;align-items:center;justify-content:center;color:#A9A398;font-family:Segoe UI,sans-serif">KON Media stopped. You can close this window.</div>';
 };
 
-function openPlayer(url, title) {
-  const v = $('videoEl');
-  $('playerTitle').textContent = title || 'Playing';
-  v.src = url;
-  v.playbackRate = parseFloat($('playerSpeed').value) || 1;
-  $('playerModal').classList.add('open');
-  v.play().catch(() => {});
-}
-function closePlayer() {
-  const v = $('videoEl');
-  v.pause();
-  v.removeAttribute('src');
-  v.load();
-  $('playerModal').classList.remove('open');
-}
-$('playerClose').onclick = closePlayer;
-$('playerSpeed').onchange = () => { $('videoEl').playbackRate = parseFloat($('playerSpeed').value) || 1; };
-$('playerLoop').onclick = () => {
-  const v = $('videoEl');
-  v.loop = !v.loop;
-  $('playerLoop').textContent = 'Loop: ' + (v.loop ? 'On' : 'Off');
-};
-$('playerPip').onclick = () => {
-  const v = $('videoEl');
-  if (document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {});
-  else if (v.requestPictureInPicture) v.requestPictureInPicture().catch(() => {});
-};
-
-window.addEventListener('keydown', e => {
-  if ($('playerModal').classList.contains('open')) {
-    const v = $('videoEl');
-    if (e.key === 'Escape') closePlayer();
-    else if (e.key === ' ') { e.preventDefault(); v.paused ? v.play() : v.pause(); }
-    else if (e.key === 'ArrowRight') v.currentTime = Math.min(v.duration || 0, v.currentTime + 10);
-    else if (e.key === 'ArrowLeft') v.currentTime = Math.max(0, v.currentTime - 10);
-    else if (e.key === 'f' || e.key === 'F') document.fullscreenElement ? document.exitFullscreen() : v.requestFullscreen?.();
-    else if (e.key === 'm' || e.key === 'M') v.muted = !v.muted;
+// Quick link download panel on Home
+async function quickDownload() {
+  const url = $('quickUrlInput').value.trim();
+  if (!/^https?:\/\//i.test(url)) return toast('Paste a valid http/https video or playlist URL');
+  if (/list=|\/playlist/i.test(url)) {
+    $('batchInput').value = url;
+    switchView('batch');
+    loadBatchLinks();
     return;
   }
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+  const fmtId = $('quickFormatSel').value;
+  const fmt = DEFAULT_FORMATS.find(f => f.id === fmtId) || DEFAULT_FORMATS[1];
+  $('quickDownloadBtn').disabled = true;
+  try {
+    await api('/api/downloads', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url, title: url, format: fmt, embedThumb: !!state.settings.embedThumb, embedSubs: !!state.settings.embedSubs })
+    });
+    $('quickUrlInput').value = '';
+    toast('Added to download queue');
+    switchView('downloads');
+  } catch (e) { toast(e.message); }
+  finally { $('quickDownloadBtn').disabled = false; }
+}
+$('quickDownloadBtn').onclick = quickDownload;
+$('quickUrlInput').addEventListener('keydown', e => { if (e.key === 'Enter') quickDownload(); });
+$('quickStreamBtn').onclick = () => {
+  const url = $('quickUrlInput').value.trim();
+  if (!/^https?:\/\//i.test(url)) return toast('Paste a valid http/https video URL');
+  const fmtId = $('quickFormatSel').value;
+  watchOnline(url, url, fmtId.startsWith('audio_'));
+};
+
+// Player & Mini Player
+const vid = $('videoEl');
+function openPlayer(url, title) {
+  $('playerTitle').textContent = title || 'Playing';
+  $('mpTitle').textContent = title || 'Playing';
+  if (vid.src !== new URL(url, location.href).href) vid.src = url;
+  vid.playbackRate = parseFloat($('playerSpeed').value) || 1;
+  $('playerModal').classList.add('open');
+  $('miniPlayer').classList.add('open');
+  vid.play().catch(() => {});
+}
+function closePlayer() {
+  vid.pause(); vid.removeAttribute('src'); vid.load();
+  $('playerModal').classList.remove('open');
+  $('miniPlayer').classList.remove('open');
+}
+$('playerClose').onclick = closePlayer;
+$('mpClose').onclick = closePlayer;
+$('playerMinBtn').onclick = () => $('playerModal').classList.remove('open');
+$('mpExpand').onclick = () => $('playerModal').classList.add('open');
+$('mpToggle').onclick = () => vid.paused ? vid.play() : vid.pause();
+vid.onplay = () => { $('mpToggle').textContent = '❚❚'; };
+vid.onpause = () => { $('mpToggle').textContent = '▶'; };
+vid.ontimeupdate = () => {
+  $('mpTime').textContent = fmtDur(vid.currentTime) || '0:00';
+  $('mpDur').textContent = fmtDur(vid.duration) || '0:00';
+  if (vid.duration > 0) $('mpSeek').value = String((vid.currentTime / vid.duration) * 100);
+};
+$('mpSeek').oninput = () => { if (vid.duration > 0) vid.currentTime = (Number($('mpSeek').value) / 100) * vid.duration; };
+$('playerSpeed').onchange = () => { vid.playbackRate = parseFloat($('playerSpeed').value) || 1; };
+$('playerLoop').onclick = () => { vid.loop = !vid.loop; $('playerLoop').textContent = 'Loop: ' + (vid.loop ? 'On' : 'Off'); };
+$('playerPip').onclick = () => document.pictureInPictureElement ? document.exitPictureInPicture().catch(()=>{}) : vid.requestPictureInPicture?.().catch(()=>{});
+
+// Clipboard detector + Drag & Drop + Global Ctrl+V
+async function checkClipboardLink() {
+  try {
+    const text = (await navigator.clipboard.readText() || '').trim();
+    if (/^https?:\/\/(www\.|m\.)?(youtube\.com|youtu\.be|tiktok\.com|instagram\.com|x\.com|twitter\.com|vimeo\.com|soundcloud\.com|dailymotion\.com|twitch\.tv|facebook\.com|fb\.watch)/i.test(text) && text !== state.dismissedClipUrl) {
+      state.lastClipUrl = text;
+      $('clipUrlText').textContent = text;
+      $('clipBanner').classList.add('show');
+    }
+  } catch {}
+}
+$('clipClose').onclick = () => { state.dismissedClipUrl = state.lastClipUrl; $('clipBanner').classList.remove('show'); };
+$('clipGet').onclick = () => { $('clipBanner').classList.remove('show'); handleURL(state.lastClipUrl); };
+$('clipMp3').onclick = async () => {
+  $('clipBanner').classList.remove('show');
+  try {
+    await api('/api/downloads', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: state.lastClipUrl, title: state.lastClipUrl, format: DEFAULT_FORMATS.find(f => f.id === 'audio_mp3') }) });
+    switchView('downloads');
+  } catch (e) { toast(e.message); }
+};
+window.addEventListener('focus', checkClipboardLink);
+
+document.addEventListener('paste', e => {
+  const tag = (e.target && e.target.tagName || '').toLowerCase();
+  if (tag === 'input' || tag === 'textarea' || (e.target && e.target.isContentEditable)) return;
+  const txt = (e.clipboardData && e.clipboardData.getData('text') || '').trim();
+  if (/^https?:\/\//i.test(txt)) {
     e.preventDefault();
-    switchView('search');
-    $('searchInput').focus();
+    $('searchInput').value = txt;
+    runSearch();
   }
+});
+
+const dz = $('dropZone');
+document.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('drag'); });
+document.addEventListener('dragleave', e => { if (e.target === document.documentElement) dz.classList.remove('drag'); });
+document.addEventListener('drop', e => {
+  e.preventDefault(); dz.classList.remove('drag');
+  const txt = (e.dataTransfer.getData('text/uri-list') || e.dataTransfer.getData('text/plain') || '').trim();
+  if (/^https?:\/\//i.test(txt)) { $('searchInput').value = txt; runSearch(); }
+});
+
+document.addEventListener('keydown', e => {
+  if ($('playerModal').classList.contains('open')) {
+    if (e.key === 'Escape') $('playerModal').classList.remove('open');
+    else if (e.key === ' ') { e.preventDefault(); vid.paused ? vid.play() : vid.pause(); }
+    else if (e.key === 'ArrowRight') vid.currentTime = Math.min(vid.duration || 0, vid.currentTime + 10);
+    else if (e.key === 'ArrowLeft') vid.currentTime = Math.max(0, vid.currentTime - 10);
+    else if (e.key === 'f' || e.key === 'F') document.fullscreenElement ? document.exitFullscreen() : vid.requestFullscreen?.();
+    else if (e.key === 'm' || e.key === 'M') vid.muted = !vid.muted;
+    return;
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); switchView('home'); $('searchInput').focus(); $('searchInput').select(); }
+  else if (e.key === 'Escape') $('formatBackdrop').classList.remove('open');
 });
 
 $('goBtn').onclick = runSearch;
 $('searchInput').addEventListener('keydown', e => { if (e.key === 'Enter') runSearch(); });
 $('pasteBtn').onclick = async () => {
   try {
-    const text = await navigator.clipboard.readText();
-    if (text) { $('searchInput').value = text.trim(); runSearch(); }
+    const t = (await navigator.clipboard.readText() || '').trim();
+    if (t) { $('searchInput').value = t; runSearch(); }
   } catch { toast('Clipboard unavailable'); }
 };
 
-loadHealth();
 loadSettings();
-loadJobs();
-setInterval(() => { loadJobs(); }, 600);
-setInterval(loadHealth, 8000);
+loadDashboard();
+checkClipboardLink();
+setInterval(() => {
+  if (state.view === 'downloads') loadJobs();
+  loadDashboard();
+}, 1500);
 </script>
 </body>
 </html>

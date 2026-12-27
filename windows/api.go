@@ -19,23 +19,45 @@ type Server struct {
 	engine   *MediaEngine
 	settings *SettingsStore
 	version  string
+	onQuit   func()
 }
 
 func (s *Server) routes() http.Handler {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("/api/health", s.handleHealth)
+	mux.HandleFunc("/api/dashboard", s.handleDashboard)
 	mux.HandleFunc("/api/search", s.handleSearch)
 	mux.HandleFunc("/api/info", s.handleInfo)
 	mux.HandleFunc("/api/stream", s.handleStream)
 	mux.HandleFunc("/api/downloads", s.handleDownloads)
 	mux.HandleFunc("/api/downloads/action", s.handleDownloadAction)
+	mux.HandleFunc("/api/batch/expand", s.handleBatchExpand)
+	mux.HandleFunc("/api/batch/enqueue", s.handleBatchEnqueue)
 	mux.HandleFunc("/api/library", s.handleLibrary)
 	mux.HandleFunc("/api/library/file", s.handleLibraryFile)
 	mux.HandleFunc("/api/library/reveal", s.handleLibraryReveal)
 	mux.HandleFunc("/api/library/delete", s.handleLibraryDelete)
 	mux.HandleFunc("/api/settings", s.handleSettings)
+	mux.HandleFunc("/api/settings/browse-folder", s.handleBrowseFolder)
 	mux.HandleFunc("/api/engine/update", s.handleEngineUpdate)
+	mux.HandleFunc("/api/engine/ffmpeg", s.handleInstallFFmpeg)
+	mux.HandleFunc("/api/quit", s.handleQuit)
+
+	mux.HandleFunc("/manifest.webmanifest", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/manifest+json; charset=utf-8")
+		_, _ = w.Write([]byte(`{
+  "name": "KON Media",
+  "short_name": "KON Media",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#111110",
+  "theme_color": "#111110",
+  "icons": [
+    { "src": "/kon-icon.png", "sizes": "256x256", "type": "image/png" }
+  ]
+}`))
+	})
 
 	sub, _ := fs.Sub(embeddedAssets, "assets")
 	fileServer := http.FileServer(http.FS(sub))
@@ -52,7 +74,7 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
-	ver, status, ready := s.engine.EngineState()
+	ver, status, ready, ffReady, ffStatus, ffPct, ffBusy := s.engine.EngineState()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":            true,
 		"app":           "KON Media",
@@ -60,8 +82,50 @@ func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 		"engineVersion": ver,
 		"engineStatus":  status,
 		"engineReady":   ready,
+		"ffmpegReady":   ffReady,
+		"ffmpegStatus":  ffStatus,
+		"ffmpegPct":     ffPct,
+		"ffmpegBusy":    ffBusy,
 		"startup":       isStartupEnabled(),
-		"downloadDir":   s.engine.downloadDir,
+		"downloadDir":   s.engine.GetDownloadDir(),
+	})
+}
+
+func (s *Server) handleDashboard(w http.ResponseWriter, _ *http.Request) {
+	ver, status, ready, ffReady, ffStatus, ffPct, ffBusy := s.engine.EngineState()
+	jobs := s.engine.ListJobs()
+	var activeCount, pausedCount, doneCount int
+	var totalBPS int64
+	for _, j := range jobs {
+		switch j.Status {
+		case StatusQueued, StatusDownloading, StatusMerging:
+			activeCount++
+			totalBPS += j.SpeedBPS
+		case StatusPaused:
+			pausedCount++
+		case StatusCompleted:
+			doneCount++
+		}
+	}
+	libStats := s.engine.GetLibraryStats()
+	st := s.settings.Get()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"activeCount":    activeCount,
+		"pausedCount":    pausedCount,
+		"doneCount":      doneCount,
+		"totalSpeedBps":  totalBPS,
+		"totalSpeedText": formatBytes(totalBPS) + "/s",
+		"library":        libStats,
+		"recentSearches": st.RecentSearches,
+		"engineVersion":  ver,
+		"engineStatus":   status,
+		"engineReady":    ready,
+		"ffmpegReady":    ffReady,
+		"ffmpegStatus":   ffStatus,
+		"ffmpegPct":      ffPct,
+		"ffmpegBusy":     ffBusy,
+		"downloadDir":    s.engine.GetDownloadDir(),
+		"version":        s.version,
 	})
 }
 
@@ -77,6 +141,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error()})
 		return
 	}
+	s.settings.AddRecentSearch(q)
 	writeJSON(w, http.StatusOK, map[string]any{"results": results})
 }
 
@@ -108,19 +173,41 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleDownloads(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		writeJSON(w, http.StatusOK, map[string]any{"jobs": s.engine.ListJobs()})
+		jobs := s.engine.ListJobs()
+		var totalBPS int64
+		for _, j := range jobs {
+			if j.Status == StatusDownloading {
+				totalBPS += j.SpeedBPS
+			}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"jobs":           jobs,
+			"totalSpeedBps":  totalBPS,
+			"totalSpeedText": formatBytes(totalBPS) + "/s",
+		})
 	case http.MethodPost:
 		var req struct {
 			URL          string       `json:"url"`
 			Title        string       `json:"title"`
 			ThumbnailURL string       `json:"thumbnailUrl"`
 			Format       FormatOption `json:"format"`
+			EmbedThumb   *bool        `json:"embedThumb"`
+			EmbedSubs    *bool        `json:"embedSubs"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid JSON"})
 			return
 		}
-		job, err := s.engine.Enqueue(req.URL, req.Title, req.ThumbnailURL, req.Format)
+		st := s.settings.Get()
+		et := st.EmbedThumb
+		es := st.EmbedSubs
+		if req.EmbedThumb != nil {
+			et = *req.EmbedThumb
+		}
+		if req.EmbedSubs != nil {
+			es = *req.EmbedSubs
+		}
+		job, err := s.engine.Enqueue(req.URL, req.Title, req.ThumbnailURL, req.Format, et, es)
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 			return
@@ -151,6 +238,50 @@ func (s *Server) handleDownloadAction(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"jobs": s.engine.ListJobs()})
 }
 
+func (s *Server) handleBatchExpand(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+		return
+	}
+	var req struct {
+		Text string `json:"text"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid JSON"})
+		return
+	}
+	entries, err := s.engine.ExpandBatch(req.Text)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"entries": entries})
+}
+
+func (s *Server) handleBatchEnqueue(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+		return
+	}
+	var req struct {
+		Entries  []BatchEntry `json:"entries"`
+		FormatID string       `json:"formatId"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid JSON"})
+		return
+	}
+	fmtOpt := formatByID(req.FormatID)
+	st := s.settings.Get()
+	added := 0
+	for _, ent := range req.Entries {
+		if _, err := s.engine.Enqueue(ent.URL, ent.Title, ent.Thumbnail, fmtOpt, st.EmbedThumb, st.EmbedSubs); err == nil {
+			added++
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"added": added})
+}
+
 func (s *Server) handleLibrary(w http.ResponseWriter, r *http.Request) {
 	filter := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("filter")))
 	items, err := s.engine.ListLibrary(filter)
@@ -158,12 +289,12 @@ func (s *Server) handleLibrary(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items, "downloadDir": s.engine.downloadDir})
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "downloadDir": s.engine.GetDownloadDir()})
 }
 
 func (s *Server) handleLibraryFile(w http.ResponseWriter, r *http.Request) {
 	name := r.URL.Query().Get("name")
-	full, err := resolveSafeChild(s.engine.downloadDir, name)
+	full, err := resolveSafeChild(s.engine.GetDownloadDir(), name)
 	if err != nil {
 		http.Error(w, "invalid file", http.StatusBadRequest)
 		return
@@ -183,7 +314,6 @@ func (s *Server) handleLibraryFile(w http.ResponseWriter, r *http.Request) {
 	if ct := mime.TypeByExtension(ext); ct != "" {
 		w.Header().Set("Content-Type", ct)
 	}
-	// http.ServeContent handles HTTP 206 Partial Content Range seeking natively!
 	http.ServeContent(w, r, fi.Name(), fi.ModTime(), f)
 }
 
@@ -196,16 +326,17 @@ func (s *Server) handleLibraryReveal(w http.ResponseWriter, r *http.Request) {
 		Name string `json:"name"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&req)
+	dlDir := s.engine.GetDownloadDir()
 	if strings.TrimSpace(req.Name) == "" {
-		_ = os.MkdirAll(s.engine.downloadDir, 0o755)
-		if err := revealInExplorer(s.engine.downloadDir, false); err != nil {
+		_ = os.MkdirAll(dlDir, 0o755)
+		if err := revealInExplorer(dlDir, false); err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 		return
 	}
-	full, err := resolveSafeChild(s.engine.downloadDir, req.Name)
+	full, err := resolveSafeChild(dlDir, req.Name)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return
@@ -229,7 +360,7 @@ func (s *Server) handleLibraryDelete(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid JSON"})
 		return
 	}
-	full, err := resolveSafeChild(s.engine.downloadDir, req.Name)
+	full, err := resolveSafeChild(s.engine.GetDownloadDir(), req.Name)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return
@@ -246,24 +377,45 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	case http.MethodGet:
 		writeJSON(w, http.StatusOK, s.settings.Get())
 	case http.MethodPost:
-		var req struct {
-			DefaultQuality string `json:"defaultQuality"`
-			AutoStartup    *bool  `json:"autoStartup"`
-			AutoUpdate     *bool  `json:"autoUpdate"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		var patch SettingsPatch
+		if err := json.NewDecoder(r.Body).Decode(&patch); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid JSON"})
 			return
 		}
-		updated, err := s.settings.Update(req.DefaultQuality, req.AutoStartup, req.AutoUpdate)
+		updated, err := s.settings.ApplyPatch(patch)
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error(), "settings": updated})
 			return
 		}
+		s.engine.SetDownloadDir(updated.DownloadDir)
+		s.engine.SetMaxWorkers(updated.MaxConcurrent)
 		writeJSON(w, http.StatusOK, updated)
 	default:
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
 	}
+}
+
+func (s *Server) handleBrowseFolder(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+		return
+	}
+	chosen, err := pickFolderDialog(s.engine.GetDownloadDir())
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+	if chosen == "" {
+		writeJSON(w, http.StatusOK, map[string]any{"cancelled": true, "settings": s.settings.Get()})
+		return
+	}
+	updated, err := s.settings.ApplyPatch(SettingsPatch{DownloadDir: chosen})
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+		return
+	}
+	s.engine.SetDownloadDir(updated.DownloadDir)
+	writeJSON(w, http.StatusOK, map[string]any{"cancelled": false, "settings": updated})
 }
 
 func (s *Server) handleEngineUpdate(w http.ResponseWriter, r *http.Request) {
@@ -276,11 +428,38 @@ func (s *Server) handleEngineUpdate(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error()})
 		return
 	}
-	ver, status, ready := s.engine.EngineState()
+	ver, status, ready, ffReady, ffStatus, ffPct, ffBusy := s.engine.EngineState()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"message":       msg,
 		"engineVersion": ver,
 		"engineStatus":  status,
 		"engineReady":   ready,
+		"ffmpegReady":   ffReady,
+		"ffmpegStatus":  ffStatus,
+		"ffmpegPct":     ffPct,
+		"ffmpegBusy":    ffBusy,
 	})
+}
+
+func (s *Server) handleInstallFFmpeg(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+		return
+	}
+	if err := s.engine.InstallFFmpeg(); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "message": "Downloading FFmpeg…"})
+}
+
+func (s *Server) handleQuit(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	if s.onQuit != nil {
+		go s.onQuit()
+	}
 }
