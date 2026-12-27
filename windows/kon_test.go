@@ -140,3 +140,42 @@ func TestAPIServerV2EndToEnd(t *testing.T) {
 		t.Fatalf("expected 2 safe batch entries, got %+v", be.Entries)
 	}
 }
+
+func TestNormalizeSearchTitleAndDedupe(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"Midnight City (Official Video) [4K]", "midnight city"},
+		{"  midnight city - lyrics!! ", "midnight city lyrics"},
+		{"Song Name 【MV】", "song name"},
+		{"[Official Trailer]", "official trailer"},
+		{"", ""},
+	}
+	for _, tc := range cases {
+		if got := normalizeSearchTitle(tc.in); got != tc.want {
+			t.Fatalf("normalizeSearchTitle(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+
+	raw := []SearchResult{
+		{ID: "aaa11111111", Title: "Midnight City (Official Video)", Uploader: "Channel A"},
+		{ID: "aaa11111111", Title: "Midnight City (Official Video)", Uploader: "Channel A"},
+		{ID: "bbb22222222", Title: "MIDNIGHT CITY [4K REMASTER]", Uploader: "Channel B"},
+		{ID: "ccc33333333", Title: "Different Song!", Uploader: "Channel C"},
+		{ID: "ddd44444444", Title: "Different Song (HD)", Uploader: "Channel D"},
+		{ID: "eee55555555", Title: "Third Track", Uploader: "Channel E"},
+	}
+	got := dedupeSearchResults(raw, 10)
+	if len(got) != 3 {
+		t.Fatalf("expected 3 unique results, got %d: %+v", len(got), got)
+	}
+	if got[0].ID != "aaa11111111" || got[1].ID != "ccc33333333" || got[2].ID != "eee55555555" {
+		t.Fatalf("unexpected deduped order: %+v", got)
+	}
+	limited := dedupeSearchResults(raw, 2)
+	if len(limited) != 2 {
+		t.Fatalf("expected limit 2, got %d", len(limited))
+	}
+}
+

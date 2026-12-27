@@ -23,6 +23,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 type SearchResult struct {
@@ -604,8 +605,14 @@ func (e *MediaEngine) Search(query string, limit int) ([]SearchResult, error) {
 	}
 	e.searchCacheMu.Unlock()
 
-	results, err := e.searchInnerTube(q, limit)
+	fetchLimit := limit + 10
+	if fetchLimit > 40 {
+		fetchLimit = 40
+	}
+
+	results, err := e.searchInnerTube(q, fetchLimit)
 	if err == nil && len(results) > 0 {
+		results = dedupeSearchResults(results, limit)
 		e.searchCacheMu.Lock()
 		e.searchCache[key] = cachedSearch{at: time.Now(), results: results}
 		e.searchCacheMu.Unlock()
@@ -619,13 +626,78 @@ func (e *MediaEngine) Search(query string, limit int) ([]SearchResult, error) {
 		}
 		return []SearchResult{}, nil
 	}
-	results, err = e.searchWithYtdlp(bin, q, limit)
+	results, err = e.searchWithYtdlp(bin, q, fetchLimit)
 	if err == nil && len(results) > 0 {
+		results = dedupeSearchResults(results, limit)
 		e.searchCacheMu.Lock()
 		e.searchCache[key] = cachedSearch{at: time.Now(), results: results}
 		e.searchCacheMu.Unlock()
 	}
 	return results, err
+}
+
+var bracketTagRe = regexp.MustCompile(`\([^)]*\)|\[[^\]]*\]|\{[^}]*\}|【[^】]*】`)
+
+// normalizeSearchTitle lowercases a video title and strips bracketed tags and punctuation
+// so near-identical uploads/re-uploads from different channels collapse into one entry.
+func normalizeSearchTitle(title string) string {
+	s := strings.ToLower(strings.TrimSpace(title))
+	if s == "" {
+		return ""
+	}
+	stripped := strings.TrimSpace(bracketTagRe.ReplaceAllString(s, " "))
+	if stripped == "" {
+		stripped = s
+	}
+	var b strings.Builder
+	b.Grow(len(stripped))
+	lastSpace := true
+	for _, r := range stripped {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			b.WriteRune(r)
+			lastSpace = false
+		} else if unicode.IsSpace(r) || unicode.IsPunct(r) || unicode.IsSymbol(r) {
+			if !lastSpace {
+				b.WriteByte(' ')
+				lastSpace = true
+			}
+		}
+	}
+	return strings.TrimSpace(b.String())
+}
+
+// dedupeSearchResults removes duplicate search entries by video ID and normalized title.
+func dedupeSearchResults(items []SearchResult, limit int) []SearchResult {
+	if len(items) == 0 {
+		return []SearchResult{}
+	}
+	if limit <= 0 {
+		limit = len(items)
+	}
+	seenID := make(map[string]bool, len(items))
+	seenTitle := make(map[string]bool, len(items))
+	out := make([]SearchResult, 0, min(limit, len(items)))
+	for _, it := range items {
+		id := strings.TrimSpace(it.ID)
+		if id != "" && seenID[id] {
+			continue
+		}
+		norm := normalizeSearchTitle(it.Title)
+		if norm != "" && seenTitle[norm] {
+			continue
+		}
+		if id != "" {
+			seenID[id] = true
+		}
+		if norm != "" {
+			seenTitle[norm] = true
+		}
+		out = append(out, it)
+		if len(out) >= limit {
+			break
+		}
+	}
+	return out
 }
 
 func (e *MediaEngine) searchInnerTube(query string, limit int) ([]SearchResult, error) {
