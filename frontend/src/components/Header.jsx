@@ -1,5 +1,5 @@
 import React from "react";
-import { HardDrive, Settings, FolderOpen, Cpu, Moon, Sun, Brain } from "lucide-react";
+import { HardDrive, Settings, FolderOpen, Cpu, Moon, Sun, Brain, Leaf } from "lucide-react";
 import KonLogo from "./KonLogo";
 import { isCloudBackend } from "../api";
 import { isMobileDevice } from "../utils/deviceDownload";
@@ -12,6 +12,8 @@ export default function Header({
   onOpenLearningDashboard,
   theme,
   onToggleTheme,
+  dataSaver = false,
+  onToggleDataSaver,
 }) {
   return (
     <header className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 py-4">
@@ -47,6 +49,30 @@ export default function Header({
             </>
           )}
         </button>
+
+        {/* Mobile Data Saver Toggle */}
+        {onToggleDataSaver && (
+          <button
+            type="button"
+            onClick={onToggleDataSaver}
+            className={`neu-raised flex items-center gap-1.5 px-3 py-2 text-xs font-semibold cursor-pointer transition-all ${
+              dataSaver
+                ? "text-[#10B981] border border-[#10B981]/40 bg-[#10B981]/10"
+                : "text-[#64748B] hover:text-[#10B981]"
+            }`}
+            aria-pressed={dataSaver}
+            title={
+              dataSaver
+                ? "Data Saver ON (~64k stream, 96k MP3, 480p MP4, compact lazy thumbnails). Tap to turn off."
+                : "Turn on Data Saver to cut mobile data usage by ~60–85%"
+            }
+          >
+            <Leaf className={`w-3.5 h-3.5 ${dataSaver ? "text-[#10B981]" : "text-[#64748B]"}`} />
+            <span className={dataSaver ? "font-bold" : ""}>
+              {dataSaver ? "Saver ON" : "Data Saver"}
+            </span>
+          </button>
+        )}
 
         {/* KON Search 1.2 Rei Model Spotlight Badge */}
         <button

@@ -848,6 +848,7 @@ async def resolve_audio_endpoint(
     title: Optional[str] = Query(None, description="Song title"),
     id: Optional[str] = Query(None, description="Candidate ID"),
     artist: Optional[str] = Query(None, description="Artist name"),
+    data_saver: bool = Query(False, description="Prefer lower-bitrate audio stream to save mobile data"),
 ):
     """Resolve an audio stream for preview playback before downloading."""
     from backend.engine.audio_service import resolve_audio_stream
@@ -860,6 +861,7 @@ async def resolve_audio_endpoint(
         downloads_dir=configured_dir,
         history_store=history_store,
         artist=artist,
+        data_saver=data_saver,
     )
     return result
 
@@ -867,6 +869,7 @@ async def resolve_audio_endpoint(
 @router.get("/audio/stream")
 async def stream_audio_proxy_endpoint(
     url: str = Query(..., description="Direct upstream audio stream URL"),
+    data_saver: bool = Query(False, description="Transcode HLS streams at lower bitrate (64k)"),
     request: Request = None,
 ):
     """Proxy remote audio stream with byte-range HTTP 206 and HLS-to-MP3 transcoding support."""
@@ -884,6 +887,7 @@ async def stream_audio_proxy_endpoint(
         ffmpeg_status = validate_ffmpeg_path()
         if ffmpeg_status["available"]:
             ffmpeg_bin = ffmpeg_status["path"]
+            audio_bitrate = "64k" if data_saver else "128k"
             cmd = [
                 ffmpeg_bin,
                 "-loglevel", "error",
@@ -894,7 +898,7 @@ async def stream_audio_proxy_endpoint(
                 "-vn",
                 "-f", "mp3",
                 "-c:a", "libmp3lame",
-                "-b:a", "128k",
+                "-b:a", audio_bitrate,
                 "pipe:1",
             ]
             proc = await asyncio.create_subprocess_exec(
@@ -994,6 +998,7 @@ async def resolve_video_endpoint(
     title: Optional[str] = Query(None, description="Known video title"),
     id: Optional[str] = Query(None, description="Candidate ID"),
     uploader: Optional[str] = Query(None, description="Known creator or uploader"),
+    data_saver: bool = Query(False, description="Cap video stream at 360p and low-bitrate audio to save mobile data"),
 ):
     """Resolve a playable video stream URL from YouTube, Vimeo, direct URLs, or local files."""
     try:
@@ -1012,6 +1017,7 @@ async def resolve_video_endpoint(
         downloads_dir=configured_dir,
         history_store=history_store,
         uploader=uploader,
+        data_saver=data_saver,
     )
     return result
 

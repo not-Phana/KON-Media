@@ -1,4 +1,5 @@
 import { KonFlashIcon, KonPrecisionIcon } from "./KonIcons";
+import { optimizeThumbnailUrl } from "../utils/dataSaver";
 import React, { useState } from "react";
 import {
   ExternalLink,
@@ -253,6 +254,7 @@ export default function SearchResultsCard({
   favorites = [],
   onSearch,
   onPlayVideo,
+  dataSaver = false,
 }) {
   const [reportedIds, setReportedIds] = useState(new Set());
   const [localPending, setLocalPending] = useState({});
@@ -617,8 +619,10 @@ export default function SearchResultsCard({
                   <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-full neu-recessed p-1 shrink-0 overflow-hidden flex items-center justify-center relative border-2 border-[#0084FF]/50 shadow-md">
                     {cand.thumbnail ? (
                       <img
-                        src={cand.thumbnail}
+                        src={optimizeThumbnailUrl(cand.thumbnail, dataSaver)}
                         alt={cand.title}
+                        loading="lazy"
+                        decoding="async"
                         className="w-full h-full object-cover rounded-full"
                         referrerPolicy="no-referrer"
                         onError={(e) => {
@@ -758,8 +762,10 @@ export default function SearchResultsCard({
                 <div className="w-16 h-16 rounded-xl neu-recessed p-1 shrink-0 overflow-hidden flex items-center justify-center relative neu-thumb-container">
                   {cand.thumbnail ? (
                     <img
-                      src={cand.thumbnail}
+                      src={optimizeThumbnailUrl(cand.thumbnail, dataSaver)}
                       alt={cand.title}
+                      loading="lazy"
+                      decoding="async"
                       className="w-full h-full object-cover rounded-lg transition-transform duration-300 group-hover:scale-106"
                       referrerPolicy="no-referrer"
                       onError={(e) => {

@@ -20,6 +20,7 @@ import {
   CornerDownLeft,
 } from "lucide-react";
 import { fetchSearchSuggestions } from "../api";
+import { getDataSaverPresets } from "../utils/dataSaver";
 import {
   getSearchQueryHistory,
   addSearchQueryHistory,
@@ -37,6 +38,7 @@ export default function UrlInputBar({
   engineMode: propEngineMode,
   onEngineModeChange,
   initialQuery = "",
+  dataSaver = false,
 }) {
   const [url, setUrl] = useState(() => {
     try {
@@ -208,7 +210,7 @@ export default function UrlInputBar({
       abortControllerRef.current.abort();
     }
 
-    // 120ms debounce enables ultra-responsive typing with sub-50ms backend latency
+    const saverPresets = getDataSaverPresets(dataSaver);
     debounceTimerRef.current = setTimeout(async () => {
       const currentRequestId = ++requestIdRef.current;
       const controller = new AbortController();
@@ -220,7 +222,7 @@ export default function UrlInputBar({
           mediaType: searchMode,
           engineMode: activeEngineMode,
           signal: controller.signal,
-          limit: 6,
+          limit: saverPresets.suggestLimit,
         });
 
         // Ignore stale responses or if search has been submitted
@@ -239,14 +241,14 @@ export default function UrlInputBar({
           setIsLoadingSuggestions(false);
         }
       }
-    }, 120);
+    }, saverPresets.suggestDebounceMs);
 
     return () => {
       if (debounceTimerRef.current) {
         clearTimeout(debounceTimerRef.current);
       }
     };
-  }, [url, searchMode, activeEngineMode, isUrl]);
+  }, [url, searchMode, activeEngineMode, isUrl, dataSaver]);
 
   const handlePaste = async () => {
     try {

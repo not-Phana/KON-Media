@@ -6,6 +6,13 @@ import {
   getItemFilename,
   saveFileToDevice,
 } from "./utils/deviceDownload";
+import {
+  DATA_SAVER_STORAGE_KEY,
+  loadInitialDataSaver,
+  hasManualDataSaverPreference,
+  detectNetworkSavingSignal,
+  getDataSaverPresets,
+} from "./utils/dataSaver";
 import UrlInputBar from "./components/UrlInputBar";
 import SearchResultsCard from "./components/SearchResultsCard";
 import MediaPreviewCard from "./components/MediaPreviewCard";
@@ -203,6 +210,47 @@ export default function App() {
       localStorage.setItem("kon_auto_save_device", String(autoSaveToDevice));
     } catch (_) {}
   }, [autoSaveToDevice]);
+
+  // Mobile Data Saver Mode (auto-enabled on mobile / cellular / Save-Data until user overrides)
+  const [dataSaver, setDataSaver] = useState(() => loadInitialDataSaver());
+  const dataSaverRef = useRef(dataSaver);
+  useEffect(() => {
+    dataSaverRef.current = dataSaver;
+  }, [dataSaver]);
+
+  useEffect(() => {
+    if (typeof navigator === "undefined") return;
+    const conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+    if (!conn || typeof conn.addEventListener !== "function") return;
+    const onConnChange = () => {
+      if (!hasManualDataSaverPreference()) {
+        setDataSaver(detectNetworkSavingSignal().suggested);
+      }
+    };
+    conn.addEventListener("change", onConnChange);
+    return () => conn.removeEventListener("change", onConnChange);
+  }, []);
+
+  const handleSetDataSaver = useCallback((nextVal) => {
+    const val = Boolean(nextVal);
+    setDataSaver(val);
+    try {
+      localStorage.setItem(DATA_SAVER_STORAGE_KEY, String(val));
+    } catch (_) {}
+    showToast(
+      {
+        message: val
+          ? "Data Saver ON — lower stream bitrate, 360p video preview, 96k MP3 / 480p MP4 & compact thumbnails"
+          : "Data Saver OFF — full quality streaming and downloads restored",
+        type: "info",
+      },
+      3500
+    );
+  }, [showToast]);
+
+  const handleToggleDataSaver = useCallback(() => {
+    handleSetDataSaver(!dataSaverRef.current);
+  }, [handleSetDataSaver]);
 
   // Persistent Built-in Audio Player State
   const [currentTrack, setCurrentTrack] = useState(() => {
@@ -552,6 +600,7 @@ export default function App() {
         title: cand.clean_title || cand.title,
         artist: candArtist,
         id: cand.id,
+        dataSaver: dataSaverRef.current,
       });
 
       if (resolved.playable) {
@@ -992,8 +1041,9 @@ export default function App() {
       setSearchMeta(null);
 
       try {
+        const saverPresets = getDataSaverPresets(dataSaverRef.current);
         await streamSearchMedia(input, {
-          limit: activeEngine === "flash" ? 12 : 20,
+          limit: dataSaverRef.current ? saverPresets.searchLimit : (activeEngine === "flash" ? 12 : 20),
           mediaType: searchMode,
           engineMode: activeEngine,
           signal: controller.signal,
@@ -1079,22 +1129,27 @@ export default function App() {
         candidate_url: candidate.url,
         engine_mode: candidate.engine_mode || engineMode,
       }).catch(() => {});
+      const saverPresets = getDataSaverPresets(dataSaverRef.current);
       const res = await queueDownload({
         url: candidate.url,
         title: effectiveTitle,
         media_type: mediaType,
-        format_id: isAudio ? "bestaudio/best" : "bestvideo+bestaudio/best",
+        format_id: isAudio ? saverPresets.audioFormatId : saverPresets.videoFormatId,
         ext: isAudio ? "mp3" : "mp4",
-        audio_bitrate: "320k",
+        audio_bitrate: saverPresets.audioBitrate,
         thumbnail: candidate.thumbnail,
         duration: candidate.duration,
       });
 
+      const formatLabel = isAudio
+        ? `Song (${saverPresets.audioLabel})`
+        : `Video (${saverPresets.videoLabel})`;
+
       showToast(
         {
           message: autoSaveToDeviceRef.current
-            ? `Queued ${isAudio ? "Song (MP3)" : "Video (MP4)"}: ${effectiveTitle} — will save to your device when ready`
-            : `Queued ${isAudio ? "Song (MP3)" : "Video (MP4)"}: ${effectiveTitle} — tap Save when ready`,
+            ? `Queued ${formatLabel}: ${effectiveTitle} — will save to your device when ready`
+            : `Queued ${formatLabel}: ${effectiveTitle} — tap Save when ready`,
           type: "success",
         },
         4500
@@ -1372,6 +1427,8 @@ export default function App() {
                 onOpenLearningDashboard={() => setIsLearningDashboardOpen(true)}
                 theme={theme}
                 onToggleTheme={handleToggleTheme}
+                dataSaver={dataSaver}
+                onToggleDataSaver={handleToggleDataSaver}
               />
               <NavigationTabBar
                 activeView={activeView}
@@ -1427,6 +1484,7 @@ export default function App() {
                 onOpenLearningDashboard={() => setIsLearningDashboardOpen(true)}
                 engineMode={engineMode}
                 onEngineModeChange={handleEngineModeChange}
+                dataSaver={dataSaver}
               />
             )}
 
@@ -1445,6 +1503,7 @@ export default function App() {
                 onOpenFile={handleOpenFile}
                 onSelectCandidate={handleSelectSearchResult}
                 onDirectDownload={handleDirectDownload}
+                dataSaver={dataSaver}
                 onDismiss={() => {
                   setSearchResults(null);
                   setSearchState("idle");
@@ -1585,6 +1644,8 @@ export default function App() {
         onSelectWallpaper={handleSelectWallpaper}
         autoSaveToDevice={autoSaveToDevice}
         onToggleAutoSaveToDevice={setAutoSaveToDevice}
+        dataSaver={dataSaver}
+        onToggleDataSaver={handleSetDataSaver}
       />
 
       {/* KON Search 1.2 Rei Model Spotlight Modal */}
@@ -1624,6 +1685,7 @@ export default function App() {
         onTrackListen={handleTrackListen}
         onToggleLyrics={() => setIsLyricsModalOpen((prev) => !prev)}
         isLyricsOpen={isLyricsModalOpen}
+        dataSaver={dataSaver}
       />
 
       {/* Listening Queue Slide-Out Drawer */}
@@ -1665,6 +1727,7 @@ export default function App() {
         onModeChange={(newMode) => setVideoPlayerMode(newMode)}
         onDownload={(vid) => handleDirectDownload(vid, "video")}
         onPauseAudio={() => setIsPlaying(false)}
+        dataSaver={dataSaver}
       />
 
       {/* Interactive Toast Notification with Pop-Up Physics */}

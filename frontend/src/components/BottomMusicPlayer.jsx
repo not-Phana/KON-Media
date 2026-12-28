@@ -28,6 +28,7 @@ import {
   getItemFilename,
   isMobileDevice,
 } from "../utils/deviceDownload";
+import { optimizeThumbnailUrl } from "../utils/dataSaver";
 
 /**
  * Format seconds to MM:SS or HH:MM:SS
@@ -75,6 +76,7 @@ export default function BottomMusicPlayer({
   onTrackListen,
   onToggleLyrics,
   isLyricsOpen = false,
+  dataSaver = false,
 }) {
   const audioRef = useRef(null);
   const listenedTriggeredRef = useRef(false);
@@ -562,7 +564,7 @@ export default function BottomMusicPlayer({
       {/* Native Audio Element - Always mounted for robust media session control */}
       <audio
         ref={audioRef}
-        preload="auto"
+        preload={dataSaver ? "metadata" : "auto"}
         onTimeUpdate={handleTimeUpdate}
         onLoadedMetadata={handleLoadedMetadata}
         onCanPlay={handleCanPlay}
@@ -625,8 +627,10 @@ export default function BottomMusicPlayer({
           }`}>
             {currentTrack.thumbnail ? (
               <img
-                src={currentTrack.thumbnail}
+                src={optimizeThumbnailUrl(currentTrack.thumbnail, dataSaver)}
                 alt={currentTrack.title}
+                loading="lazy"
+                decoding="async"
                 className="w-full h-full object-cover rounded-lg"
                 referrerPolicy="no-referrer"
                 onError={(e) => {

@@ -222,6 +222,8 @@ export default function HistoryWorkspace({
                       <img
                         src={item.thumbnail}
                         alt={item.title || item.filename}
+                        loading="lazy"
+                        decoding="async"
                         className="w-full h-full object-cover rounded-lg transition-transform duration-300 group-hover:scale-106"
                         referrerPolicy="no-referrer"
                         onError={(e) => {

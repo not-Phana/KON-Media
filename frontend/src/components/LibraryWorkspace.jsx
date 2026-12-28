@@ -202,6 +202,8 @@ export default function LibraryWorkspace({
                       <img
                         src={track.thumbnail}
                         alt={track.title}
+                        loading="lazy"
+                        decoding="async"
                         className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-106"
                         referrerPolicy="no-referrer"
                       />

@@ -21,9 +21,11 @@ import {
   Upload,
   Trash2,
   Link2,
+  Leaf,
 } from "lucide-react";
 import { validateFFmpeg, getCustomBackendUrl, setCustomBackendUrl, isCloudBackend } from "../api";
 import { isMobileDevice } from "../utils/deviceDownload";
+import { detectNetworkSavingSignal } from "../utils/dataSaver";
 
 const WALLPAPER_PRESETS = [
   {
@@ -66,6 +68,8 @@ export default function SettingsModal({
   onSelectWallpaper,
   autoSaveToDevice = true,
   onToggleAutoSaveToDevice,
+  dataSaver = false,
+  onToggleDataSaver,
 }) {
   const [activeTab, setActiveTab] = useState("general"); // "general" | "storage" | "advanced"
   const [downloadsDir, setDownloadsDir] = useState("");
@@ -588,6 +592,53 @@ export default function SettingsModal({
                     </button>
                   </div>
                 </div>
+
+                {/* Mobile Data Saver Toggle */}
+                {onToggleDataSaver && (() => {
+                  const netSig = detectNetworkSavingSignal();
+                  return (
+                    <div className={`p-3.5 rounded-xl neu-raised border ${dataSaver ? "border-[#10B981]/40 bg-[#10B981]/5" : "border-slate-200/60 dark:border-slate-800"}`}>
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <Leaf className={`w-3.5 h-3.5 shrink-0 ${dataSaver ? "text-[#10B981]" : "text-[#64748B]"}`} />
+                            <span className="text-xs font-bold text-[#1E293B] dark:text-[#F8FAFC]">
+                              Mobile Data Saver
+                            </span>
+                            {netSig.reason && (
+                              <span className="text-[9px] font-semibold px-1.5 py-0.5 rounded bg-[#10B981]/15 text-[#10B981]">
+                                {netSig.reason}
+                              </span>
+                            )}
+                          </div>
+                          <span className="text-[10px] text-[#64748B] dark:text-[#94A3B8] block mt-0.5 leading-relaxed">
+                            Cuts data ~60–85%: ~64k audio stream, 360p video preview, 96k MP3 / 480p MP4 downloads, lazy small thumbnails &amp; fewer search requests.
+                          </span>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => onToggleDataSaver(!dataSaver)}
+                          className={`relative w-11 h-6 rounded-full transition-colors duration-250 cursor-pointer focus:outline-none p-0.5 shrink-0 ${
+                            dataSaver
+                              ? "bg-[#10B981] shadow-[0_0_10px_rgba(16,185,129,0.4)]"
+                              : "neu-recessed bg-slate-300 dark:bg-slate-800"
+                          }`}
+                          role="switch"
+                          aria-checked={dataSaver}
+                          aria-label="Mobile Data Saver"
+                          title={dataSaver ? "Turn Data Saver OFF" : "Turn Data Saver ON"}
+                        >
+                          <div
+                            className={`w-5 h-5 rounded-full bg-white shadow-sm transform transition-transform duration-200 ${
+                              dataSaver ? "translate-x-5" : "translate-x-0"
+                            }`}
+                          />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 {/* Max Concurrent Downloads */}
                 <div className="space-y-1.5">

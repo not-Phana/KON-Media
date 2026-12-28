@@ -512,11 +512,12 @@ export function subscribeToEvents(onEvent, onError) {
   return () => es.close();
 }
 
-export async function resolveAudioStream(url, { title, id, artist, signal } = {}) {
+export async function resolveAudioStream(url, { title, id, artist, dataSaver = false, signal } = {}) {
   const params = new URLSearchParams({ url });
   if (title) params.append("title", title);
   if (id) params.append("id", id);
   if (artist) params.append("artist", artist);
+  if (dataSaver) params.append("data_saver", "true");
 
   const res = await fetch(`${API_BASE}/audio/resolve?${params.toString()}`, { signal });
   const data = await res.json();
@@ -539,11 +540,12 @@ export function getAudioStreamUrl(rawUrl) {
   return `${base}${rawUrl.startsWith("/") ? "" : "/"}${rawUrl}`;
 }
 
-export async function resolveVideoStream(url, { title, id, uploader, signal } = {}) {
+export async function resolveVideoStream(url, { title, id, uploader, dataSaver = false, signal } = {}) {
   const params = new URLSearchParams({ url });
   if (title) params.append("title", title);
   if (id) params.append("id", id);
   if (uploader) params.append("uploader", uploader);
+  if (dataSaver) params.append("data_saver", "true");
 
   const res = await fetch(`${API_BASE}/video/resolve?${params.toString()}`, { signal });
   const data = await res.json();

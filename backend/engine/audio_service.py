@@ -125,12 +125,13 @@ async def resolve_audio_stream(
     downloads_dir: Optional[Path] = None,
     history_store: Any = None,
     artist: Optional[str] = None,
+    data_saver: bool = False,
 ) -> Dict[str, Any]:
     """Resolve an audio stream for in-browser music playback.
 
     Checks:
     1. Local downloaded files (zero-latency playback).
-    2. Cached stream URLs.
+    2. Cached stream URLs (keyed separately for Data Saver mode).
     3. Spotify DRM check with automatic YouTube counterpart discovery.
     4. Fast yt-dlp audio stream extraction with multi-client fallbacks (android, ios, web).
     """
@@ -150,8 +151,9 @@ async def resolve_audio_stream(
     if local_match:
         return local_match
 
-    # Step 2: Check cache
-    cache_key = candidate_id or clean_url
+    # Step 2: Check cache (keep Data Saver and standard streams separate)
+    base_cache_key = candidate_id or clean_url
+    cache_key = f"{base_cache_key}:ds" if data_saver else base_cache_key
     cached = _get_cached_audio(cache_key)
     if cached:
         return cached
@@ -179,6 +181,7 @@ async def resolve_audio_stream(
                 candidate_id=match_res.get("matched_video_id"),
                 downloads_dir=downloads_dir,
                 history_store=history_store,
+                data_saver=data_saver,
             )
             if res.get("playable"):
                 res["spotify_original"] = clean_url
@@ -202,11 +205,16 @@ async def resolve_audio_stream(
 
     # Step 5: Fast yt-dlp audio stream resolution with multi-client fallbacks
     def _extract_stream() -> Dict[str, Any]:
+        fmt_selector = (
+            "worstaudio[abr>=48][ext=m4a]/bestaudio[abr<=64][ext=m4a]/bestaudio[abr<=70]/bestaudio[ext=m4a]/bestaudio/best"
+            if data_saver
+            else "bestaudio[ext=m4a]/bestaudio/best"
+        )
         ydl_opts = {
             "quiet": True,
             "no_warnings": True,
             "skip_download": True,
-            "format": "bestaudio[ext=m4a]/bestaudio/best",
+            "format": fmt_selector,
             "extract_flat": False,
             "socket_timeout": 15,
         }
@@ -216,15 +224,30 @@ async def resolve_audio_stream(
             if not info:
                 return {"playable": False, "error": "Could not extract stream info"}
 
+            chosen = info
             direct_audio_url = info.get("url")
-            if not direct_audio_url:
-                # Check formats list if top-level url is missing
+            if not direct_audio_url or data_saver:
+                # Check formats list if top-level url is missing or when picking a compact mobile stream
                 formats = info.get("formats", [])
                 audio_formats = [f for f in formats if f.get("acodec") != "none" and f.get("url")]
                 if audio_formats:
-                    # Prefer m4a / aac
-                    m4a_fmts = [f for f in audio_formats if f.get("ext") == "m4a"]
-                    chosen = m4a_fmts[-1] if m4a_fmts else audio_formats[-1]
+                    audio_only = [f for f in audio_formats if f.get("vcodec") in (None, "none")]
+                    pool = audio_only if audio_only else audio_formats
+                    if data_saver:
+                        # Prefer ~48-64 kbps M4A/audio-only for minimal cellular usage
+                        compact = [f for f in pool if 32 <= (f.get("abr") or f.get("tbr") or 0) <= 72]
+                        if compact:
+                            m4a_compact = [f for f in compact if f.get("ext") == "m4a"]
+                            candidates = m4a_compact if m4a_compact else compact
+                            candidates.sort(key=lambda f: f.get("abr") or f.get("tbr") or 0)
+                            chosen = candidates[0]
+                        else:
+                            pool.sort(key=lambda f: f.get("abr") or f.get("tbr") or 9999)
+                            chosen = pool[0]
+                    else:
+                        # Prefer m4a / aac highest quality
+                        m4a_fmts = [f for f in pool if f.get("ext") == "m4a"]
+                        chosen = m4a_fmts[-1] if m4a_fmts else pool[-1]
                     direct_audio_url = chosen.get("url")
 
             if not direct_audio_url:
@@ -234,18 +257,22 @@ async def resolve_audio_stream(
             resolved_artist = artist or info.get("artist") or info.get("uploader") or info.get("channel") or ""
             thumbnail = info.get("thumbnail")
             duration = info.get("duration")
-            fmt = info.get("ext") or "m4a"
+            fmt = chosen.get("ext") or info.get("ext") or "m4a"
+            abr = chosen.get("abr") or info.get("abr")
+            ds_suffix = "&data_saver=1" if data_saver else ""
 
             res = {
                 "playable": True,
                 "source_type": "remote",
                 "direct_url": direct_audio_url,
-                "stream_url": f"/api/audio/stream?url={quote(direct_audio_url, safe='')}",
+                "stream_url": f"/api/audio/stream?url={quote(direct_audio_url, safe='')}{ds_suffix}",
                 "title": track_title,
                 "artist": resolved_artist,
                 "duration": duration,
                 "thumbnail": thumbnail,
                 "format": fmt,
+                "abr": abr,
+                "data_saver": data_saver,
                 "is_local": False,
             }
             return res

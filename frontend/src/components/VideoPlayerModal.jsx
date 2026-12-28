@@ -89,6 +89,7 @@ export default function VideoPlayerModal({
   onModeChange,
   onPauseAudio,
   onDownload,
+  dataSaver = false,
 }) {
   const videoRef = useRef(null);
   const containerRef = useRef(null);
@@ -143,6 +144,7 @@ export default function VideoPlayerModal({
             title: video.title,
             id: video.id || video.candidate_id,
             uploader: video.uploader || video.artist,
+            dataSaver,
             signal: abortController.signal,
           });
 
@@ -163,7 +165,7 @@ export default function VideoPlayerModal({
       isMounted = false;
       abortController.abort();
     };
-  }, [video, isOpen, youtubeId]);
+  }, [video, isOpen, youtubeId, dataSaver]);
 
   // Auto-hide controls in theater mode
   const resetHideTimer = useCallback(() => {
@@ -315,6 +317,11 @@ export default function VideoPlayerModal({
                   <ShieldCheck className="w-3 h-3 text-emerald-400" />
                   <span>Ad-Shield</span>
                 </span>
+                {dataSaver && (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold border bg-emerald-500/15 text-emerald-300 border-emerald-500/30" title="Data Saver active: using lower resolution to reduce mobile data usage">
+                    360p Saver
+                  </span>
+                )}
               </div>
             </div>
           </div>
@@ -359,7 +366,7 @@ export default function VideoPlayerModal({
         <div className="relative aspect-video w-full bg-black flex items-center justify-center overflow-hidden">
           {youtubeId ? (
             <iframe
-              src={`https://www.youtube-nocookie.com/embed/${youtubeId}?autoplay=0&rel=0&iv_load_policy=3&playsinline=1&enablejsapi=1`}
+              src={`https://www.youtube-nocookie.com/embed/${youtubeId}?autoplay=0&rel=0&iv_load_policy=3&playsinline=1&enablejsapi=1${dataSaver ? "&vq=small" : ""}`}
               title={videoTitle}
               className="w-full h-full border-0"
               allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
@@ -370,6 +377,7 @@ export default function VideoPlayerModal({
             <video
               ref={videoRef}
               src={playableSrc}
+              preload={dataSaver ? "metadata" : "auto"}
               controls
               autoPlay
               className="w-full h-full object-contain"
@@ -403,6 +411,7 @@ export default function VideoPlayerModal({
             <video
               ref={videoRef}
               src={playableSrc}
+              preload={dataSaver ? "metadata" : "auto"}
               controls
               autoPlay
               className="w-full h-full object-contain"

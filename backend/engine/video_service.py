@@ -170,12 +170,13 @@ async def resolve_video_stream(
     downloads_dir: Optional[Path] = None,
     history_store: Any = None,
     uploader: Optional[str] = None,
+    data_saver: bool = False,
 ) -> Dict[str, Any]:
     """Resolve a video stream for in-browser video playback from any provider or direct URL.
 
     Checks:
     1. Local downloaded files (zero-latency playback).
-    2. In-memory stream cache.
+    2. In-memory stream cache (keyed separately for Data Saver mode).
     3. Direct video URLs (.mp4, .webm).
     4. yt-dlp video stream extraction prioritizing progressive formats with video and audio.
     """
@@ -196,7 +197,8 @@ async def resolve_video_stream(
         return local_match
 
     # Step 2: Check cache
-    cache_key = candidate_id or clean_url
+    base_cache_key = candidate_id or clean_url
+    cache_key = f"{base_cache_key}:ds" if data_saver else base_cache_key
     cached = _get_cached_video(cache_key)
     if cached:
         return cached
@@ -249,11 +251,16 @@ async def resolve_video_stream(
 
     # Step 5: Fast yt-dlp video stream extraction
     def _extract_video() -> Dict[str, Any]:
+        fmt_selector = (
+            "best[height<=360][ext=mp4]/best[height<=360][vcodec!=none][acodec!=none]/best[height<=480][ext=mp4]/best[ext=mp4]/best"
+            if data_saver
+            else "best[ext=mp4]/best[vcodec!=none][acodec!=none]/bestvideo[ext=mp4]+bestaudio/bestvideo+bestaudio/best"
+        )
         ydl_opts = {
             "quiet": True,
             "no_warnings": True,
             "skip_download": True,
-            "format": "best[ext=mp4]/best[vcodec!=none][acodec!=none]/bestvideo[ext=mp4]+bestaudio/bestvideo+bestaudio/best",
+            "format": fmt_selector,
             "extract_flat": False,
             "socket_timeout": 15,
         }
@@ -278,29 +285,42 @@ async def resolve_video_stream(
             if audio_video_fmts:
                 # Sort by height ascending so last is highest resolution with audio
                 audio_video_fmts.sort(key=lambda f: (f.get("height") or 0, f.get("tbr") or 0))
-                chosen_format = audio_video_fmts[-1]
+                if data_saver:
+                    saver_tier = [f for f in audio_video_fmts if 0 < (f.get("height") or 0) <= 360]
+                    chosen_format = saver_tier[-1] if saver_tier else audio_video_fmts[0]
+                else:
+                    chosen_format = audio_video_fmts[-1]
                 direct_video_url = chosen_format.get("url")
             elif info.get("url") and info.get("acodec") not in (None, "none"):
                 direct_video_url = info.get("url")
                 chosen_format = info
             else:
-                # Try any format with a valid URL, preferring 720p/1080p for fast buffer startup
+                # Try any format with a valid URL, preferring 360p in Data Saver or 720p/1080p otherwise
                 valid_fmts = [f for f in formats if f.get("url") and f.get("vcodec") not in (None, "none")]
                 if valid_fmts:
-                    # Cap direct proxy streaming at 1080p to prevent massive 4K buffering delay
-                    fast_tier = [f for f in valid_fmts if 360 <= (f.get("height") or 0) <= 1080]
-                    if fast_tier:
-                        fast_tier.sort(key=lambda f: f.get("height") or 0)
-                        chosen_format = fast_tier[-1]
+                    if data_saver:
+                        saver_tier = [f for f in valid_fmts if 240 <= (f.get("height") or 0) <= 360]
+                        if saver_tier:
+                            saver_tier.sort(key=lambda f: f.get("height") or 0)
+                            chosen_format = saver_tier[-1]
+                        else:
+                            valid_fmts.sort(key=lambda f: f.get("height") or 9999)
+                            chosen_format = valid_fmts[0]
                     else:
-                        chosen_format = valid_fmts[-1]
+                        # Cap direct proxy streaming at 1080p to prevent massive 4K buffering delay
+                        fast_tier = [f for f in valid_fmts if 360 <= (f.get("height") or 0) <= 1080]
+                        if fast_tier:
+                            fast_tier.sort(key=lambda f: f.get("height") or 0)
+                            chosen_format = fast_tier[-1]
+                        else:
+                            chosen_format = valid_fmts[-1]
                     direct_video_url = chosen_format.get("url")
 
             if not direct_video_url:
                 return {"playable": False, "error": "No playable video stream found"}
 
             # If chosen video format lacks an audio track (e.g. YouTube DASH streams),
-            # extract the best matching audio stream for synchronized in-app playback
+            # extract a matching audio stream for synchronized in-app playback
             direct_audio_url = None
             if chosen_format.get("acodec") in (None, "none"):
                 audio_fmts = [
@@ -312,12 +332,9 @@ async def resolve_video_stream(
                 if audio_fmts:
                     # Prefer m4a (AAC) for universal browser playback
                     m4a_fmts = [f for f in audio_fmts if f.get("ext") == "m4a"]
-                    if m4a_fmts:
-                        m4a_fmts.sort(key=lambda f: f.get("abr") or 0)
-                        chosen_audio = m4a_fmts[-1]
-                    else:
-                        audio_fmts.sort(key=lambda f: f.get("abr") or 0)
-                        chosen_audio = audio_fmts[-1]
+                    pool = m4a_fmts if m4a_fmts else audio_fmts
+                    pool.sort(key=lambda f: f.get("abr") or 0)
+                    chosen_audio = pool[0] if data_saver else pool[-1]
                     direct_audio_url = chosen_audio.get("url")
 
             video_title = info.get("title") or title or "Video Preview"
@@ -351,6 +368,7 @@ async def resolve_video_stream(
                 available_resolutions.append(f"{height}p")
 
             yt_id = extract_youtube_id(validated_url, info)
+            ds_suffix = "&data_saver=1" if data_saver else ""
             res = {
                 "playable": True,
                 "source_type": "remote",
@@ -359,7 +377,7 @@ async def resolve_video_stream(
                 "direct_url": direct_video_url,
                 "stream_url": f"/api/video/stream?url={quote(direct_video_url, safe='')}",
                 "direct_audio_url": direct_audio_url,
-                "audio_stream_url": f"/api/audio/stream?url={quote(direct_audio_url, safe='')}" if direct_audio_url else None,
+                "audio_stream_url": f"/api/audio/stream?url={quote(direct_audio_url, safe='')}{ds_suffix}" if direct_audio_url else None,
                 "has_audio": chosen_format.get("acodec") not in (None, "none") or bool(direct_audio_url),
                 "title": video_title,
                 "uploader": resolved_uploader,
@@ -369,6 +387,7 @@ async def resolve_video_stream(
                 "resolution": res_label,
                 "width": chosen_format.get("width"),
                 "height": height,
+                "data_saver": data_saver,
                 "is_local": False,
                 "resolutions": available_resolutions or ["HD"],
                 "description": (info.get("description") or "")[:500],
