@@ -223,6 +223,9 @@ func ensureInstalled(version string, port int, background bool) bool {
 		return false
 	}
 
+	_, statErr := os.Stat(dst)
+	isFreshInstall := os.IsNotExist(statErr)
+
 	// Stop any older installed instance before replacing the binary.
 	stopInstalledProcess(dst, port)
 
@@ -239,7 +242,7 @@ func ensureInstalled(version string, port int, background bool) bool {
 		return false
 	}
 
-	registerInstalledApp(dst, version, true)
+	registerInstalledApp(dst, version, isFreshInstall || isStartupEnabled())
 
 	args := []string{"--just-installed"}
 	if background {

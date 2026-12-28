@@ -18,6 +18,7 @@ var embeddedAssets embed.FS
 type Server struct {
 	engine   *MediaEngine
 	settings *SettingsStore
+	updater  *AppUpdater
 	version  string
 	onQuit   func()
 }
@@ -42,6 +43,8 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("/api/settings/browse-folder", s.handleBrowseFolder)
 	mux.HandleFunc("/api/engine/update", s.handleEngineUpdate)
 	mux.HandleFunc("/api/engine/ffmpeg", s.handleInstallFFmpeg)
+	mux.HandleFunc("/api/update/check", s.handleUpdateCheck)
+	mux.HandleFunc("/api/update/install", s.handleUpdateInstall)
 	mux.HandleFunc("/api/quit", s.handleQuit)
 
 	mux.HandleFunc("/manifest.webmanifest", func(w http.ResponseWriter, _ *http.Request) {
@@ -454,6 +457,47 @@ func (s *Server) handleInstallFFmpeg(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "message": "Downloading FFmpeg…"})
+}
+
+func (s *Server) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
+	if s.updater == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "updater unavailable"})
+		return
+	}
+	if r.Method == http.MethodGet {
+		writeJSON(w, http.StatusOK, s.updater.State())
+		return
+	}
+	st, err := s.updater.Check()
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error(), "state": st})
+		return
+	}
+	writeJSON(w, http.StatusOK, st)
+}
+
+func (s *Server) handleUpdateInstall(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+		return
+	}
+	if s.updater == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "updater unavailable"})
+		return
+	}
+	go func() {
+		path, err := s.updater.DownloadUpdate()
+		if err != nil {
+			return
+		}
+		if err := launchUpdateInstaller(path); err != nil {
+			return
+		}
+		if s.onQuit != nil {
+			s.onQuit()
+		}
+	}()
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "message": "Downloading update…"})
 }
 
 func (s *Server) handleQuit(w http.ResponseWriter, r *http.Request) {

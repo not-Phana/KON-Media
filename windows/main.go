@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-const appVersion = "7.3.2"
+const appVersion = "7.4.0"
 
 type healthPayload struct {
 	App     string `json:"app"`
@@ -120,6 +120,7 @@ func main() {
 	settings := newSettingsStore(dataDir, downloadDir)
 	st := settings.Get()
 	engine := newMediaEngine(dataDir, st.DownloadDir, st.MaxConcurrent)
+	updater := newAppUpdater(dataDir, appVersion)
 
 	var httpServer *http.Server
 	shutdownAndExit := func() {
@@ -134,6 +135,7 @@ func main() {
 	srv := &Server{
 		engine:   engine,
 		settings: settings,
+		updater:  updater,
 		version:  appVersion,
 		onQuit: func() {
 			time.Sleep(120 * time.Millisecond)
@@ -177,5 +179,5 @@ func main() {
 
 	// Run the real native Win32 desktop window + system tray on the OS main thread.
 	// Closing the window hides it to the tray; only Tray -> Quit (or Quit button) stops the server.
-	runNativeApp(engine, settings, appVersion, serverAddr, *background, *justInstalled, shutdownAndExit)
+	runNativeApp(engine, settings, updater, appVersion, serverAddr, *background, *justInstalled, shutdownAndExit)
 }

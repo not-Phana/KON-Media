@@ -34,6 +34,7 @@ const (
 	trayMenuResumeAll = 2003
 	trayMenuFolder    = 2004
 	trayMenuStartup   = 2005
+	trayMenuUpdate    = 2007
 	trayMenuQuit      = 2006
 
 	timerRefresh = 1
@@ -63,6 +64,7 @@ type ctrlState struct {
 type nativeApp struct {
 	engine      *MediaEngine
 	settings    *SettingsStore
+	updater     *AppUpdater
 	version     string
 	serverAddr  string
 	startHidden bool
@@ -171,7 +173,7 @@ func easeOutCubic(t float64) float64 {
 	return 1 - u*u*u
 }
 
-func runNativeApp(engine *MediaEngine, settings *SettingsStore, version, serverAddr string, startHidden, justInstalled bool, onQuit func()) {
+func runNativeApp(engine *MediaEngine, settings *SettingsStore, updater *AppUpdater, version, serverAddr string, startHidden, justInstalled bool, onQuit func()) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 
@@ -183,6 +185,7 @@ func runNativeApp(engine *MediaEngine, settings *SettingsStore, version, serverA
 	app := &nativeApp{
 		engine:       engine,
 		settings:     settings,
+		updater:      updater,
 		version:      version,
 		serverAddr:   serverAddr,
 		startHidden:  startHidden,
@@ -866,6 +869,14 @@ func (a *nativeApp) showTrayMenu() {
 	_, _, _ = procAppendMenuW.Call(menu, mfString, trayMenuResumeAll, uintptr(unsafe.Pointer(utf16Ptr("Resume all"))))
 	_, _, _ = procAppendMenuW.Call(menu, mfString, trayMenuFolder, uintptr(unsafe.Pointer(utf16Ptr("Downloads"))))
 	_, _, _ = procAppendMenuW.Call(menu, startupFlag, trayMenuStartup, uintptr(unsafe.Pointer(utf16Ptr("Start with Windows"))))
+	updLabel := "Check for updates"
+	if a.updater != nil {
+		ust := a.updater.State()
+		if ust.Available && ust.LatestVersion != "" {
+			updLabel = "Update to v" + ust.LatestVersion
+		}
+	}
+	_, _, _ = procAppendMenuW.Call(menu, mfString, trayMenuUpdate, uintptr(unsafe.Pointer(utf16Ptr(updLabel))))
 	_, _, _ = procAppendMenuW.Call(menu, mfSeparator, 0, 0)
 	_, _, _ = procAppendMenuW.Call(menu, mfString, trayMenuQuit, uintptr(unsafe.Pointer(utf16Ptr("Quit"))))
 
@@ -890,9 +901,63 @@ func (a *nativeApp) showTrayMenu() {
 			a.toast(err.Error())
 		}
 		a.invalidate()
+	case trayMenuUpdate:
+		a.restoreFromTray()
+		if a.updater != nil && a.updater.State().Available {
+			a.setView(viewSettings)
+			a.installAppUpdateAsync()
+		} else {
+			a.checkAppUpdateAsync(true)
+		}
 	case trayMenuQuit:
 		a.requestQuit()
 	}
+}
+
+func (a *nativeApp) checkAppUpdateAsync(notifyUser bool) {
+	if a.updater == nil {
+		return
+	}
+	if notifyUser {
+		a.toast("Checking for updates…")
+	}
+	go func() {
+		st, err := a.updater.Check()
+		if err != nil {
+			if notifyUser {
+				a.toast(err.Error())
+			}
+			return
+		}
+		if st.Available {
+			msg := fmt.Sprintf("Update v%s ready", st.LatestVersion)
+			a.toast(msg)
+			a.showTrayBalloon("KON Media update available", fmt.Sprintf("v%s is ready. Open Settings or right-click the tray icon to update.", st.LatestVersion))
+		} else if notifyUser {
+			a.toast("Up to date")
+		}
+	}()
+}
+
+func (a *nativeApp) installAppUpdateAsync() {
+	if a.updater == nil {
+		return
+	}
+	a.toast("Downloading update…")
+	go func() {
+		path, err := a.updater.DownloadUpdate()
+		if err != nil {
+			a.toast(err.Error())
+			return
+		}
+		a.toast("Restarting to apply update…")
+		if err := launchUpdateInstaller(path); err != nil {
+			a.toast(err.Error())
+			return
+		}
+		time.Sleep(150 * time.Millisecond)
+		_, _, _ = procPostMessageW.Call(a.hwnd, wmAppQuit, 0, 0)
+	}()
 }
 
 func (a *nativeApp) requestQuit() {
@@ -2870,8 +2935,8 @@ func (a *nativeApp) paintSettings(hdc uintptr, x, y, w int32) int32 {
 		a.invalidate()
 	})
 
-	// Right panel: System, engines, installed path + PK Intelligence
-	rp := rect{rightX, y, rightX + rightW, y + a.px(328)}
+	// Right panel: System, engines, installed path, app update + PK Intelligence
+	rp := rect{rightX, y, rightX + rightW, y + a.px(388)}
 	drawRoundBox(hdc, rp, a.px(10), colSurface, colBorder)
 	sy := rp.Top + a.px(18)
 	sy = a.paintToggleRow(hdc, rp.Left+a.px(18), rp.Right-a.px(18), sy, "Start with Windows", "Tray background", st.AutoStartup, func() {
@@ -2928,6 +2993,48 @@ func (a *nativeApp) paintSettings(hdc uintptr, x, y, w int32) int32 {
 			}
 		}()
 	})
+	sy += a.px(48)
+	fillSolidRect(hdc, rect{rp.Left + a.px(18), sy, rp.Right - a.px(18), sy + 1}, colBorder)
+	sy += a.px(12)
+
+	var ust AppUpdateState
+	if a.updater != nil {
+		ust = a.updater.State()
+	}
+	updCol := uintptr(colSubtle)
+	updSub := "v" + a.version + " · " + ust.Status
+	if ust.Available {
+		updCol = colSuccess
+		if ust.SizeBytes > 0 {
+			updSub = fmt.Sprintf("v%s ready · %s", ust.LatestVersion, formatBytes(ust.SizeBytes))
+		} else {
+			updSub = fmt.Sprintf("v%s ready", ust.LatestVersion)
+		}
+	} else if ust.Error != "" {
+		updCol = colDanger
+		updSub = ust.Error
+	} else if ust.Downloading {
+		updCol = colText
+		updSub = fmt.Sprintf("Downloading %d%%", ust.Progress)
+	}
+	drawTextRect(hdc, a.fontBold, "App update", rect{rp.Left + a.px(18), sy, rp.Right - a.px(64), sy + a.px(20)}, colText, dtLeft|dtSingleLine)
+	drawTextRect(hdc, a.fontMonoS, updSub, rect{rp.Left + a.px(18), sy + a.px(20), rp.Right - a.px(64), sy + a.px(36)}, updCol, dtLeft|dtSingleLine|dtEndEllip)
+	if ust.Downloading {
+		pbr := rect{rp.Left + a.px(18), sy + a.px(38), rp.Right - a.px(64), sy + a.px(42)}
+		fillSolidRect(hdc, pbr, colBorder)
+		if fw := int32(float64(pbr.Right-pbr.Left) * float64(ust.Progress) / 100.0); fw > 0 {
+			fillSolidRect(hdc, rect{pbr.Left, pbr.Top, pbr.Left + fw, pbr.Bottom}, colAccent)
+		}
+	}
+	if ust.Available && !ust.Downloading {
+		a.drawIconBtn(hdc, rect{rp.Right - a.px(52), sy + a.px(2), rp.Right - a.px(18), sy + a.px(34)}, "download", "primary", "Update & restart", func() {
+			a.installAppUpdateAsync()
+		})
+	} else {
+		a.drawIconBtn(hdc, rect{rp.Right - a.px(52), sy + a.px(2), rp.Right - a.px(18), sy + a.px(34)}, "refresh", "outline", "Check for updates", func() {
+			a.checkAppUpdateAsync(true)
+		})
+	}
 
 	ap := rect{rightX, rp.Bottom + a.px(14), rightX + rightW, rp.Bottom + a.px(94)}
 	drawRoundBox(hdc, ap, a.px(10), colSurface, colBorder)
