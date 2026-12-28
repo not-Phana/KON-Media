@@ -397,7 +397,8 @@ object MediaRepository {
     suspend fun resolveStreamUrl(
         context: Context,
         url: String,
-        isAudio: Boolean = false
+        isAudio: Boolean = false,
+        dataSaver: Boolean = AppPrefs(context).dataSaver
     ): Pair<String, String> = withContext(Dispatchers.IO) {
         val cleanUrl = extractFirstUrl(url) ?: url.trim()
         requireHttpUrl(cleanUrl)
@@ -409,10 +410,15 @@ object MediaRepository {
 
         ensureReady(context)
 
-        val selector = if (isAudio) {
-            "bestaudio[ext=m4a]/bestaudio/best"
-        } else {
-            "best[ext=mp4][vcodec^=avc1]/best[ext=mp4]/best[protocol^=m3u8]/best"
+        val selector = when {
+            isAudio && dataSaver ->
+                "worstaudio[abr>=48][ext=m4a]/bestaudio[abr<=64][ext=m4a]/bestaudio[abr<=70]/bestaudio/best"
+            isAudio ->
+                "bestaudio[ext=m4a]/bestaudio/best"
+            dataSaver ->
+                "best[height<=360][ext=mp4][vcodec^=avc1]/best[height<=360][ext=mp4]/best[height<=480][ext=mp4]/best"
+            else ->
+                "best[ext=mp4][vcodec^=avc1]/best[ext=mp4]/best[protocol^=m3u8]/best"
         }
 
         val request = YoutubeDLRequest(cleanUrl).apply {
@@ -1186,7 +1192,8 @@ object MediaRepository {
         isResume: Boolean,
         onProgress: (DownloadJob) -> Unit
     ): File = coroutineScope {
-        val partCount = PARALLEL_HTTP_PARTS.coerceAtMost(((totalBytes / (512L * 1024L)).toInt()).coerceAtLeast(1))
+        val maxParts = if (AppPrefs(context).dataSaver && !isOnWifi(context)) 2 else PARALLEL_HTTP_PARTS
+        val partCount = maxParts.coerceAtMost(((totalBytes / (512L * 1024L)).toInt()).coerceAtLeast(1))
         val chunkSize = (totalBytes + partCount - 1L) / partCount
         val initialOffsets = LongArray(partCount) { 0L }
         var resumedCleanly = false

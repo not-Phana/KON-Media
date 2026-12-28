@@ -329,7 +329,8 @@ class MainActivity : AppCompatActivity() {
 
         activeTask = lifecycleScope.launch {
             try {
-                val results = MediaRepository.search(this@MainActivity, query, limit = 15)
+                val searchLimit = if (prefs.dataSaver) 8 else 15
+                val results = MediaRepository.search(this@MainActivity, query, limit = searchLimit)
                 searchAdapter.submitList(results)
                 if (results.isEmpty()) {
                     binding.tvSearchEmpty.text = "No results"
@@ -387,7 +388,7 @@ class MainActivity : AppCompatActivity() {
         activeTask = lifecycleScope.launch {
             try {
                 val (resolvedTitle, streamUrl) =
-                    MediaRepository.resolveStreamUrl(this@MainActivity, url, isAudio)
+                    MediaRepository.resolveStreamUrl(this@MainActivity, url, isAudio, prefs.dataSaver)
                 val title = resolvedTitle.ifBlank { fallbackTitle }
                 startActivity(PlayerActivity.createIntent(this@MainActivity, streamUrl, title, isAudio))
             } catch (e: CancellationException) {
@@ -599,7 +600,11 @@ class MainActivity : AppCompatActivity() {
 
         val chipToFormat = mutableMapOf<Int, FormatOption>()
         var defaultChipId = -1
-        val preferred = prefs.defaultQuality
+        val preferred = if (prefs.dataSaver && prefs.defaultQuality in setOf("1080", "720", "best")) {
+            "480"
+        } else {
+            prefs.defaultQuality
+        }
 
         formats.forEach { option ->
             val chip = Chip(this).apply {
@@ -679,6 +684,7 @@ class MainActivity : AppCompatActivity() {
             "1080" -> !option.isAudio && (option.height == 1080 || option.label.contains("1080"))
             "720" -> !option.isAudio && (option.height == 720 || option.label.contains("720"))
             "480" -> !option.isAudio && (option.height == 480 || option.label.contains("480"))
+            "360" -> !option.isAudio && (option.height == 360 || option.label.contains("360"))
             "best" -> !option.isAudio && (option.id.contains("best", true) || option.label.contains("Best", true))
             "audio_mp3" -> option.isAudio && option.ext.equals("mp3", ignoreCase = true)
             "audio_m4a" -> option.isAudio && option.ext.equals("m4a", ignoreCase = true)
@@ -723,6 +729,17 @@ class MainActivity : AppCompatActivity() {
                     Toast.makeText(this, "Wi-Fi only on — waiting for Wi-Fi", Toast.LENGTH_SHORT).show()
                 }
             }
+        }
+
+        sheetBinding.switchDataSaver.isChecked = prefs.dataSaver
+        sheetBinding.switchDataSaver.setOnCheckedChangeListener { _, checked ->
+            prefs.dataSaver = checked
+            ImageCache.dataSaverEnabled = checked
+            Toast.makeText(
+                this,
+                if (checked) "Data saver on" else "Data saver off",
+                Toast.LENGTH_SHORT
+            ).show()
         }
 
         val installedVer = KonMediaApp.getEngineVersion(this)

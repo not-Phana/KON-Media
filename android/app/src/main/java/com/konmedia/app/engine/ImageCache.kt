@@ -18,6 +18,28 @@ object ImageCache {
     private const val MAX_CACHE_BYTES = 32 * 1024 * 1024
     private const val MAX_IMAGE_BYTES = 8 * 1024 * 1024
     private const val TARGET_MAX_DIMENSION = 640
+    private const val TARGET_SAVER_DIMENSION = 320
+
+    @Volatile
+    var dataSaverEnabled: Boolean = false
+
+    private val YT_IMG_REGEX = Regex("""/(maxresdefault|sddefault|hqdefault|hq720|0)\.(jpg|webp)(\?.*)?$""", RegexOption.IGNORE_CASE)
+    private val GOOGLE_AVATAR_REGEX = Regex("""=s(800|512|400|240|176|160)(?=-|$)""", RegexOption.IGNORE_CASE)
+    private val SC_ART_REGEX = Regex("""-(t500x500|t300x300|original|crop)\.""", RegexOption.IGNORE_CASE)
+
+    fun optimizeThumbnailUrl(url: String, dataSaver: Boolean): String {
+        if (!dataSaver) return url
+        return when {
+            url.contains("ytimg.com/vi", ignoreCase = true) ->
+                url.replace(YT_IMG_REGEX, "/mqdefault.jpg")
+            url.contains("yt3.ggpht.com", ignoreCase = true) ||
+                url.contains("googleusercontent.com", ignoreCase = true) ->
+                url.replace(GOOGLE_AVATAR_REGEX, "=s88")
+            url.contains("sndcdn.com", ignoreCase = true) ->
+                url.replace(SC_ART_REGEX, "-large.")
+            else -> url
+        }
+    }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val viewTags = WeakHashMap<ImageView, String>()
@@ -27,7 +49,8 @@ object ImageCache {
     }
 
     fun load(imageView: ImageView, url: String?) {
-        val cleanUrl = url?.trim()?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+        val rawUrl = url?.trim()?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+        val cleanUrl = rawUrl?.let { optimizeThumbnailUrl(it, dataSaverEnabled) }
         synchronized(viewTags) {
             if (cleanUrl == null) {
                 viewTags.remove(imageView)
@@ -54,7 +77,7 @@ object ImageCache {
         imageView.setImageDrawable(null)
 
         scope.launch {
-            val bitmap = fetchBitmap(cleanUrl)
+            val bitmap = fetchBitmap(cleanUrl, if (dataSaverEnabled) TARGET_SAVER_DIMENSION else TARGET_MAX_DIMENSION)
             if (bitmap != null) {
                 memoryCache.put(cleanUrl, bitmap)
             }
@@ -69,14 +92,14 @@ object ImageCache {
         }
     }
 
-    private fun fetchBitmap(urlString: String): Bitmap? {
+    private fun fetchBitmap(urlString: String, maxDim: Int): Bitmap? {
         var connection: HttpURLConnection? = null
         return try {
             val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 5_000
                 readTimeout = 7_000
                 instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "KON-Media-Android/1.5")
+                setRequestProperty("User-Agent", "KON-Media-Android/1.18")
             }
             connection = conn
             if (conn.responseCode !in 200..299) return null
@@ -97,7 +120,7 @@ object ImageCache {
 
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-            val sampleSize = computeInSampleSize(bounds.outWidth, bounds.outHeight, TARGET_MAX_DIMENSION)
+            val sampleSize = computeInSampleSize(bounds.outWidth, bounds.outHeight, maxDim)
 
             val decodeOpts = BitmapFactory.Options().apply {
                 inSampleSize = sampleSize

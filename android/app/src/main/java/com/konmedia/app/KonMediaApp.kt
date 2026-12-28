@@ -23,6 +23,8 @@ class KonMediaApp : Application() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        com.konmedia.app.engine.ImageCache.dataSaverEnabled =
+            com.konmedia.app.engine.AppPrefs(this).dataSaver
         appScope.launch {
             if (ensureEngineReady(this@KonMediaApp)) {
                 // Brief delay so initial UI/search gets full CPU & network immediately
@@ -118,12 +120,15 @@ class KonMediaApp : Application() {
             }.getOrNull()?.takeIf { it.isNotBlank() }
         }
 
-        /** Auto-update yt-dlp safely without stalling active downloads, repeating recent checks, or using mobile data under Wi-Fi only. */
+        /** Auto-update yt-dlp safely without stalling active downloads, repeating recent checks, or using mobile data under Wi-Fi only / Data Saver. */
         fun updateEngineIfStale(ctx: Context, force: Boolean = false): String? {
             val appCtx = ctx.applicationContext
-            if (com.konmedia.app.engine.AppPrefs(appCtx).wifiOnly &&
-                !com.konmedia.app.engine.MediaRepository.isOnWifi(appCtx)
-            ) {
+            val appPrefs = com.konmedia.app.engine.AppPrefs(appCtx)
+            val onWifi = com.konmedia.app.engine.MediaRepository.isOnWifi(appCtx)
+            if (appPrefs.wifiOnly && !onWifi) {
+                return null
+            }
+            if (!force && appPrefs.dataSaver && !onWifi) {
                 return null
             }
             if (!ensureEngineReady(appCtx)) return null
