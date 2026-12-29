@@ -131,7 +131,7 @@
                         android:layout_weight="1"
                         android:background="@null"
                         android:fontFamily="sans-serif"
-                        android:hint="Search or paste link"
+                        android:hint="Search or paste YouTube / Spotify link"
                         android:imeOptions="actionSearch"
                         android:inputType="textUri"
                         android:maxLines="1"

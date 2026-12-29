@@ -42,6 +42,8 @@ import com.konmedia.app.engine.LocalLibrary
 import com.konmedia.app.engine.LocalMediaItem
 import com.konmedia.app.engine.MediaInfo
 import com.konmedia.app.engine.MediaRepository
+import com.konmedia.app.engine.SpotifyCollection
+import com.konmedia.app.engine.SpotifyResolver
 import com.konmedia.app.engine.extractFirstUrl
 import com.konmedia.app.engine.formatDuration
 import java.io.File
@@ -363,6 +365,21 @@ class MainActivity : AppCompatActivity() {
 
         activeTask = lifecycleScope.launch {
             try {
+                if (SpotifyResolver.isSpotifyUrl(url)) {
+                    val ref = MediaRepository.resolveSpotifyRef(url)
+                    if (ref.type == "album" || ref.type == "playlist") {
+                        val col = MediaRepository.expandSpotifyCollection(ref.canonicalUrl)
+                        if (!isFinishing && !isDestroyed) {
+                            showSpotifyCollectionDialog(col)
+                        }
+                        return@launch
+                    }
+                    val info = MediaRepository.analyze(this@MainActivity, ref.canonicalUrl)
+                    if (!isFinishing && !isDestroyed) {
+                        showFormatSheet(info)
+                    }
+                    return@launch
+                }
                 val info = MediaRepository.analyze(this@MainActivity, url)
                 if (!isFinishing && !isDestroyed) {
                     showFormatSheet(info)
@@ -379,6 +396,43 @@ class MainActivity : AppCompatActivity() {
                 setSearchBusy(false)
             }
         }
+    }
+
+    private fun showSpotifyCollectionDialog(col: SpotifyCollection) {
+        val count = col.tracks.size
+        val preview = col.tracks.take(8).mapIndexed { idx, tr ->
+            val name = SpotifyResolver.formatDisplayTitle(tr.artist, tr.title)
+            "${idx + 1}. $name"
+        }.joinToString("\n")
+        val more = if (count > 8) "\n…and ${count - 8} more tracks" else ""
+        val kindLabel = if (col.type == "album") "Album" else "Playlist"
+
+        MaterialAlertDialogBuilder(this)
+            .setTitle("${col.title} ($kindLabel · $count tracks)")
+            .setMessage("$preview$more\n\nEach track is matched to the best public audio stream and saved as MP3.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Download all (MP3)") { _, _ ->
+                if (prefs.wifiOnly && !MediaRepository.isOnWifi(this)) {
+                    Toast.makeText(this, "Wi-Fi only", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                val mp3 = MediaRepository.audioMp3Format()
+                runWithNotificationPermission {
+                    col.tracks.forEach { tr ->
+                        val title = SpotifyResolver.formatDisplayTitle(tr.artist, tr.title)
+                        DownloadService.enqueue(
+                            this,
+                            tr.canonicalUrl,
+                            title,
+                            mp3,
+                            tr.thumbnailUrl ?: col.thumbnailUrl
+                        )
+                    }
+                    Toast.makeText(this, "Queued $count songs", Toast.LENGTH_SHORT).show()
+                    binding.bottomNav.selectedItemId = R.id.nav_downloads
+                }
+            }
+            .show()
     }
 
     private fun streamNow(url: String, fallbackTitle: String, isAudio: Boolean) {

@@ -100,26 +100,27 @@ type nativeApp struct {
 	konIcon *dibImage
 	pkLogo  *dibImage
 
-	mu           sync.Mutex
-	view         string
-	searchMode   bool
-	searchQuery  string
-	searchBusy   bool
-	searchErr    string
-	results      []SearchResult
-	batchBusy    bool
-	batchRows    []batchRow
-	libFilter    string
-	libItems     []LibraryItem
-	libStats     LibraryStats
-	toastText    string
-	toastUntil   time.Time
-	clipURL      string
-	dismissClip  string
-	thumbs       map[string]*dibImage
-	thumbsFlight map[string]bool
-	thumbsFail   map[string]time.Time
-	thumbClient  *http.Client
+	mu              sync.Mutex
+	view            string
+	searchMode      bool
+	searchQuery     string
+	searchBusy      bool
+	searchErr       string
+	results         []SearchResult
+	batchBusy       bool
+	batchRows       []batchRow
+	libFilter       string
+	libItems        []LibraryItem
+	libStats        LibraryStats
+	toastText       string
+	toastUntil      time.Time
+	clipURL         string
+	dismissClip     string
+	pendingBatchURL string
+	thumbs          map[string]*dibImage
+	thumbsFlight    map[string]bool
+	thumbsFail      map[string]time.Time
+	thumbClient     *http.Client
 
 	scrollY      int32
 	maxScroll    int32
@@ -427,8 +428,8 @@ func (a *nativeApp) createControls() {
 	a.editBatch, _, _ = procCreateWindowExW.Call(0, uintptr(unsafe.Pointer(utf16Ptr("EDIT"))), 0, uintptr(wsChild|wsTabStop|esMultiLine|esAutoVScroll|esWantReturn|wsVScroll), 0, 0, 100, 120, a.hwnd, idEditBatch, a.hInstance, 0)
 	a.editLibFlt, _, _ = procCreateWindowExW.Call(0, uintptr(unsafe.Pointer(utf16Ptr("EDIT"))), 0, editStyle, 0, 0, 100, 24, a.hwnd, idEditLibFlt, a.hInstance, 0)
 
-	setCueBanner(a.editSearch, "Search / paste URL…")
-	setCueBanner(a.editQuick, "https://…")
+	setCueBanner(a.editSearch, "Search or paste YouTube / Spotify URL…")
+	setCueBanner(a.editQuick, "YouTube or Spotify URL…")
 	setCueBanner(a.editLibFlt, "Filter…")
 }
 
@@ -975,10 +976,12 @@ func (a *nativeApp) toggleMaximize() {
 }
 
 func (a *nativeApp) checkClipboard() {
-	txt := strings.TrimSpace(getClipboardText())
+	raw := strings.TrimSpace(getClipboardText())
+	txt := normalizeSpotifyInput(raw)
 	low := strings.ToLower(txt)
 	if (strings.HasPrefix(low, "http://") || strings.HasPrefix(low, "https://")) &&
 		(strings.Contains(low, "youtube.com") || strings.Contains(low, "youtu.be") ||
+			strings.Contains(low, "open.spotify.com") || strings.Contains(low, "spotify.link") ||
 			strings.Contains(low, "tiktok.com") || strings.Contains(low, "instagram.com") ||
 			strings.Contains(low, "x.com") || strings.Contains(low, "twitter.com") ||
 			strings.Contains(low, "vimeo.com") || strings.Contains(low, "soundcloud.com")) &&
@@ -1120,13 +1123,49 @@ func (a *nativeApp) clearSearchMode() {
 	a.invalidate()
 }
 
+func (a *nativeApp) routeSpotifyLink(rawURL string) {
+	url := normalizeSpotifyInput(rawURL)
+	if isSpotifyCollectionURL(url) {
+		setEditText(a.editBatch, url)
+		a.batchFmtIdx = formatIndex("audio_mp3")
+		a.setView(viewBatch)
+		a.expandBatch()
+		return
+	}
+	if isSpotifyTrackURL(url) {
+		a.enqueueURL(url, url, "", formatByID("audio_mp3"))
+		return
+	}
+	// Resolve spotify.link or short share URL off the UI thread
+	a.toast("Resolving Spotify link…")
+	go func() {
+		ref, err := a.engine.resolveSpotifyRef(url)
+		if err != nil || ref == nil {
+			a.toast("Could not read Spotify link")
+			return
+		}
+		if ref.Type == "album" || ref.Type == "playlist" {
+			a.mu.Lock()
+			a.pendingBatchURL = ref.CanonicalURL
+			a.mu.Unlock()
+			_, _, _ = procPostMessageW.Call(a.hwnd, wmAppRefresh, 0, 0)
+			return
+		}
+		a.enqueueURL(ref.CanonicalURL, ref.CanonicalURL, "", formatByID("audio_mp3"))
+	}()
+}
+
 func (a *nativeApp) triggerSearch(raw string) {
-	q := strings.TrimSpace(raw)
+	q := normalizeSpotifyInput(strings.TrimSpace(raw))
 	if q == "" {
 		return
 	}
 	low := strings.ToLower(q)
 	if strings.HasPrefix(low, "http://") || strings.HasPrefix(low, "https://") {
+		if isSpotifyURL(q) {
+			a.routeSpotifyLink(q)
+			return
+		}
 		if strings.Contains(low, "list=") || strings.Contains(low, "/playlist") {
 			setEditText(a.editBatch, q)
 			a.setView(viewBatch)
@@ -1149,6 +1188,7 @@ func (a *nativeApp) quickDownload() {
 	if url == "" {
 		url = strings.TrimSpace(getClipboardText())
 	}
+	url = normalizeSpotifyInput(url)
 	if url == "" {
 		a.toast("Paste URL")
 		return
@@ -1156,6 +1196,11 @@ func (a *nativeApp) quickDownload() {
 	low := strings.ToLower(url)
 	if !strings.HasPrefix(low, "http://") && !strings.HasPrefix(low, "https://") {
 		a.toast("Invalid URL")
+		return
+	}
+	if isSpotifyURL(url) {
+		setEditText(a.editQuick, "")
+		a.routeSpotifyLink(url)
 		return
 	}
 	if strings.Contains(low, "list=") || strings.Contains(low, "/playlist") {
@@ -1180,9 +1225,13 @@ func (a *nativeApp) enqueueURL(rawURL, title, thumb string, fmtOpt FormatOption)
 }
 
 func (a *nativeApp) watchOnline(rawURL, title string, isAudio bool) {
+	norm := normalizeSpotifyInput(rawURL)
+	if isSpotifyURL(norm) {
+		isAudio = true
+	}
 	a.toast("Opening stream…")
 	go func() {
-		sURL, resolvedTitle, err := a.engine.ResolveStream(rawURL, isAudio)
+		resolvedTitle, sURL, err := a.engine.ResolveStream(norm, isAudio)
 		if err != nil {
 			a.toast(err.Error())
 			return
@@ -1430,6 +1479,16 @@ func nativeWndProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 		return 0
 
 	case wmAppRefresh, wmAppSearchOK, wmAppBatchOK, wmAppLibOK, wmAppToast, wmAppThumb:
+		a.mu.Lock()
+		pending := a.pendingBatchURL
+		a.pendingBatchURL = ""
+		a.mu.Unlock()
+		if pending != "" {
+			setEditText(a.editBatch, pending)
+			a.batchFmtIdx = formatIndex("audio_mp3")
+			a.setView(viewBatch)
+			a.expandBatch()
+		}
 		a.updateTrayTip()
 		a.layoutControls()
 		a.ensureAnim()
@@ -2053,6 +2112,10 @@ func (a *nativeApp) paintHome(hdc uintptr, x, y, yOff, w int32) int32 {
 			a.dismissClip = clip
 			a.mu.Unlock()
 			a.layoutControls()
+			if isSpotifyURL(clip) {
+				a.routeSpotifyLink(clip)
+				return
+			}
 			a.enqueueURL(clip, clip, "", formatByID("audio_mp3"))
 		})
 		a.drawIconBtn(hdc, rect{br.Right - a.px(78), br.Top + a.px(4), br.Right - a.px(44), br.Bottom - a.px(4)}, "download", "primary", "Download", func() {
@@ -2060,6 +2123,10 @@ func (a *nativeApp) paintHome(hdc uintptr, x, y, yOff, w int32) int32 {
 			a.dismissClip = clip
 			a.mu.Unlock()
 			a.layoutControls()
+			if isSpotifyURL(clip) {
+				a.routeSpotifyLink(clip)
+				return
+			}
 			a.enqueueURL(clip, clip, "", appFormats[a.quickFmtIdx])
 		})
 		a.drawIconBtn(hdc, rect{br.Right - a.px(38), br.Top + a.px(4), br.Right - a.px(6), br.Bottom - a.px(4)}, "close", "outline", "Dismiss", func() {

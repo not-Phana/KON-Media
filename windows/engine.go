@@ -907,13 +907,13 @@ func (e *MediaEngine) searchWithYtdlp(bin, query string, limit int) ([]SearchRes
 	return results, nil
 }
 
-// ExpandBatch parses multi-line URLs and expands YouTube/media playlists using yt-dlp --flat-playlist.
+// ExpandBatch parses multi-line URLs and expands YouTube/Spotify playlists and albums.
 func (e *MediaEngine) ExpandBatch(raw string) ([]BatchEntry, error) {
 	lines := strings.Split(raw, "\n")
 	urls := make([]string, 0, len(lines))
 	seen := make(map[string]bool)
 	for _, ln := range lines {
-		u := strings.TrimSpace(ln)
+		u := normalizeSpotifyInput(strings.TrimSpace(ln))
 		if u == "" || (!strings.HasPrefix(strings.ToLower(u), "http://") && !strings.HasPrefix(strings.ToLower(u), "https://")) {
 			continue
 		}
@@ -923,13 +923,50 @@ func (e *MediaEngine) ExpandBatch(raw string) ([]BatchEntry, error) {
 		}
 	}
 	if len(urls) == 0 {
-		return nil, errors.New("no valid http(s) links found")
+		return nil, errors.New("no valid http(s) or spotify links found")
 	}
 
 	out := make([]BatchEntry, 0, len(urls))
 	bin := e.ytdlpPath()
 	for _, rawURL := range urls {
 		if _, err := validatePublicHTTPURL(rawURL); err != nil {
+			continue
+		}
+		if isSpotifyURL(rawURL) {
+			if ref, rerr := e.resolveSpotifyRef(rawURL); rerr == nil && ref != nil {
+				if ref.Type == "album" || ref.Type == "playlist" {
+					entries, _, serr := e.ExpandSpotifyBatch(ref.CanonicalURL)
+					if serr == nil && len(entries) > 0 {
+						for _, ent := range entries {
+							out = append(out, ent)
+							if len(out) >= 100 {
+								break
+							}
+						}
+						if len(out) >= 100 {
+							break
+						}
+						continue
+					}
+					return nil, serr
+				}
+				if tr, terr := e.FetchSpotifyTrack(ref.CanonicalURL); terr == nil && tr != nil {
+					out = append(out, BatchEntry{
+						URL:         tr.CanonicalURL,
+						Title:       formatSpotifyDisplayTitle(tr.Artist, tr.Title),
+						DurationSec: tr.DurationSec,
+						Thumbnail:   tr.ThumbnailURL,
+					})
+					if len(out) >= 100 {
+						break
+					}
+					continue
+				}
+			}
+			out = append(out, BatchEntry{URL: rawURL, Title: rawURL})
+			if len(out) >= 100 {
+				break
+			}
 			continue
 		}
 		isPlaylist := strings.Contains(strings.ToLower(rawURL), "list=") || strings.Contains(strings.ToLower(rawURL), "/playlist")
@@ -986,9 +1023,29 @@ func (e *MediaEngine) ExpandBatch(raw string) ([]BatchEntry, error) {
 }
 
 func (e *MediaEngine) InspectURL(rawURL string) (*MediaInfo, error) {
+	rawURL = normalizeSpotifyInput(rawURL)
 	u, err := validatePublicHTTPURL(rawURL)
 	if err != nil {
 		return nil, err
+	}
+	if isSpotifyURL(u.String()) {
+		tr, err := e.FetchSpotifyTrack(u.String())
+		if err != nil {
+			return nil, err
+		}
+		audioFirst := []FormatOption{
+			formatByID("audio_mp3"),
+			formatByID("audio_m4a"),
+		}
+		return &MediaInfo{
+			ID:           tr.ID,
+			Title:        formatSpotifyDisplayTitle(tr.Artist, tr.Title),
+			Uploader:     tr.Artist,
+			DurationSec:  tr.DurationSec,
+			ThumbnailURL: tr.ThumbnailURL,
+			URL:          tr.CanonicalURL,
+			Formats:      audioFirst,
+		}, nil
 	}
 	ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(u.Path), "."))
 	if directExts[ext] {
@@ -1053,9 +1110,25 @@ func (e *MediaEngine) InspectURL(rawURL string) (*MediaInfo, error) {
 }
 
 func (e *MediaEngine) ResolveStream(rawURL string, isAudio bool) (string, string, error) {
+	rawURL = normalizeSpotifyInput(rawURL)
 	u, err := validatePublicHTTPURL(rawURL)
 	if err != nil {
 		return "", "", err
+	}
+	displayTitle := "Playing"
+	if isSpotifyURL(u.String()) {
+		matched, merr := e.MatchSpotifyTrack(u.String(), "")
+		if merr != nil {
+			return "", "", merr
+		}
+		u, err = validatePublicHTTPURL(matched.MatchedURL)
+		if err != nil {
+			return "", "", err
+		}
+		isAudio = true
+		if t := formatSpotifyDisplayTitle(matched.Track.Artist, matched.Track.Title); t != "" {
+			displayTitle = t
+		}
 	}
 	ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(u.Path), "."))
 	if directExts[ext] {
@@ -1081,16 +1154,20 @@ func (e *MediaEngine) ResolveStream(rawURL string, isAudio bool) (string, string
 	if !strings.HasPrefix(streamURL, "http") {
 		return "", "", errors.New("stream unavailable")
 	}
-	return "Playing", streamURL, nil
+	return displayTitle, streamURL, nil
 }
 
 func (e *MediaEngine) Enqueue(rawURL, title, thumb string, format FormatOption, embedThumb, embedSubs bool) (*DownloadJob, error) {
+	rawURL = normalizeSpotifyInput(rawURL)
 	u, err := validatePublicHTTPURL(rawURL)
 	if err != nil {
 		return nil, err
 	}
 	if format.FormatSelector == "" {
 		format = formatByID("1080")
+	}
+	if isSpotifyURL(u.String()) && !format.IsAudio {
+		format = formatByID("audio_mp3")
 	}
 	if format.Ext == "" {
 		format.Ext = "mp4"
@@ -1349,7 +1426,46 @@ func (e *MediaEngine) runJob(ctx context.Context, live *DownloadJob, snap Downlo
 
 	u, err := url.Parse(snap.URL)
 	var outFile string
-	if err == nil {
+	if err == nil && isSpotifyURL(snap.URL) {
+		e.mu.Lock()
+		live.Status = StatusDownloading
+		live.SpeedText = "Matching song…"
+		live.SpeedBPS = 0
+		live.EtaText = ""
+		e.mu.Unlock()
+
+		matched, merr := e.MatchSpotifyTrack(snap.URL, snap.Title)
+		e.mu.Lock()
+		aborted := h.paused || h.killed || ctx.Err() != nil
+		e.mu.Unlock()
+		if !aborted {
+			if merr != nil {
+				err = merr
+			} else {
+				dispTitle := formatSpotifyDisplayTitle(matched.Track.Artist, matched.Track.Title)
+				e.mu.Lock()
+				if dispTitle != "" && (strings.TrimSpace(live.Title) == "" || strings.HasPrefix(strings.ToLower(live.Title), "http") || strings.HasPrefix(strings.ToLower(live.Title), "spotify:")) {
+					live.Title = dispTitle
+				}
+				if live.ThumbnailURL == "" && matched.Track.ThumbnailURL != "" {
+					live.ThumbnailURL = matched.Track.ThumbnailURL
+				}
+				live.SpeedText = "Fetching audio…"
+				e.mu.Unlock()
+				snap.URL = matched.MatchedURL
+				if dispTitle != "" {
+					snap.Title = dispTitle
+				}
+				if !snap.Format.IsAudio {
+					snap.Format = formatByID("audio_mp3")
+				}
+				u, err = url.Parse(snap.URL)
+			}
+		} else {
+			err = ctx.Err()
+		}
+	}
+	if err == nil && !h.paused && !h.killed {
 		ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(u.Path), "."))
 		if directExts[ext] {
 			outFile, err = e.downloadDirect(ctx, live, snap, tmpDir, ext, h)

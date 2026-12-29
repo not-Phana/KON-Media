@@ -353,9 +353,44 @@ object MediaRepository {
         return regex.find(url)?.groupValues?.getOrNull(1)
     }
 
+    fun audioMp3Format(): FormatOption =
+        FormatOption("audio_mp3", "Audio MP3", "mp3", true, "bestaudio/best", 0)
+
+    private fun spotifyAudioFormats(): List<FormatOption> = listOf(
+        FormatOption("audio_mp3", "Audio MP3", "mp3", true, "bestaudio/best", 0),
+        FormatOption("audio_m4a", "Audio M4A", "m4a", true, "bestaudio[ext=m4a]/bestaudio/best", 0)
+    )
+
+    suspend fun resolveSpotifyRef(url: String): SpotifyRef = withContext(Dispatchers.IO) {
+        val cleanUrl = extractFirstUrl(url) ?: SpotifyResolver.normalizeSpotifyInput(url)
+        SpotifyResolver.resolveSpotifyRef(cleanUrl)
+    }
+
+    suspend fun expandSpotifyCollection(url: String): SpotifyCollection = withContext(Dispatchers.IO) {
+        val cleanUrl = extractFirstUrl(url) ?: SpotifyResolver.normalizeSpotifyInput(url)
+        SpotifyResolver.fetchCollection(cleanUrl)
+    }
+
     suspend fun analyze(context: Context, url: String): MediaInfo = withContext(Dispatchers.IO) {
-        val cleanUrl = extractFirstUrl(url) ?: url.trim()
+        val cleanUrl = extractFirstUrl(url) ?: SpotifyResolver.normalizeSpotifyInput(url)
         requireHttpUrl(cleanUrl)
+
+        if (SpotifyResolver.isSpotifyUrl(cleanUrl)) {
+            val match = SpotifyResolver.matchTrack(cleanUrl, "") { q, lim ->
+                search(context, q, lim)
+            }
+            val title = SpotifyResolver.formatDisplayTitle(match.track.artist, match.track.title)
+                .ifBlank { match.matchedTitle }
+            return@withContext MediaInfo(
+                id = match.track.id.ifBlank { match.matchedId },
+                title = title,
+                uploader = match.track.artist.ifBlank { match.uploader },
+                durationSec = if (match.track.durationSec > 0L) match.track.durationSec else match.durationSec,
+                thumbnailUrl = match.track.thumbnailUrl,
+                url = match.matchedUrl,
+                formats = spotifyAudioFormats()
+            )
+        }
 
         val directExt = getUrlExtension(cleanUrl)
         if (directExt != null && directExt in DIRECT_DOWNLOAD_EXTS) {
@@ -400,20 +435,33 @@ object MediaRepository {
         isAudio: Boolean = false,
         dataSaver: Boolean = AppPrefs(context).dataSaver
     ): Pair<String, String> = withContext(Dispatchers.IO) {
-        val cleanUrl = extractFirstUrl(url) ?: url.trim()
-        requireHttpUrl(cleanUrl)
+        val rawClean = extractFirstUrl(url) ?: SpotifyResolver.normalizeSpotifyInput(url)
+        requireHttpUrl(rawClean)
+
+        var cleanUrl = rawClean
+        var effectiveAudio = isAudio
+        var overrideTitle: String? = null
+        if (SpotifyResolver.isSpotifyUrl(rawClean)) {
+            val match = SpotifyResolver.matchTrack(rawClean, "") { q, lim ->
+                search(context, q, lim)
+            }
+            cleanUrl = match.matchedUrl
+            effectiveAudio = true
+            overrideTitle = SpotifyResolver.formatDisplayTitle(match.track.artist, match.track.title)
+                .ifBlank { match.matchedTitle }
+        }
 
         val directExt = getUrlExtension(cleanUrl)
         if (directExt != null && directExt in DIRECT_STREAM_EXTS) {
-            return@withContext guessTitleFromUrl(cleanUrl) to cleanUrl
+            return@withContext (overrideTitle ?: guessTitleFromUrl(cleanUrl)) to cleanUrl
         }
 
         ensureReady(context)
 
         val selector = when {
-            isAudio && dataSaver ->
+            effectiveAudio && dataSaver ->
                 "worstaudio[abr>=48][ext=m4a]/bestaudio[abr<=64][ext=m4a]/bestaudio[abr<=70]/bestaudio/best"
-            isAudio ->
+            effectiveAudio ->
                 "bestaudio[ext=m4a]/bestaudio/best"
             dataSaver ->
                 "best[height<=360][ext=mp4][vcodec^=avc1]/best[height<=360][ext=mp4]/best[height<=480][ext=mp4]/best"
@@ -429,10 +477,10 @@ object MediaRepository {
         }
 
         val info = YoutubeDL.getInstance().getInfo(request)
-        val title = info.title?.trim()?.takeIf { it.isNotEmpty() } ?: "Stream"
+        val title = overrideTitle ?: info.title?.trim()?.takeIf { it.isNotEmpty() } ?: "Stream"
 
         val directUrl = info.url?.trim()?.takeIf { it.startsWith("http") }
-            ?: pickPlayableFormatUrl(info.formats.orEmpty(), isAudio)
+            ?: pickPlayableFormatUrl(info.formats.orEmpty(), effectiveAudio)
             ?: throw IllegalStateException("Stream unavailable")
 
         title to directUrl
@@ -488,20 +536,64 @@ object MediaRepository {
                 )
             }
 
-            val startState = job.copy(
+            var activeJob = job
+            val startState = activeJob.copy(
                 status = DownloadStatus.DOWNLOADING,
                 progress = latestProgress,
-                speedText = if (isResume) "Resuming…" else "",
+                speedText = when {
+                    isResume -> "Resuming…"
+                    SpotifyResolver.isSpotifyUrl(activeJob.url) -> "Matching song…"
+                    else -> ""
+                },
                 etaText = "",
                 error = null
             )
             emitProgress(startState)
 
-            val directExt = getUrlExtension(job.url)
+            // Lazily match Spotify tracks to the best YouTube audio stream inside the download worker
+            if (SpotifyResolver.isSpotifyUrl(activeJob.url)) {
+                val match = SpotifyResolver.matchTrack(activeJob.url, activeJob.title) { q, lim ->
+                    search(appCtx, q, lim)
+                }
+                if (checkWifiBlocked(appCtx, job.id) || isPaused(job.id)) {
+                    return@withContext pausedState()
+                }
+                if (isCancelled(job.id)) {
+                    return@withContext job.copy(
+                        status = DownloadStatus.CANCELLED,
+                        speedText = "",
+                        etaText = "",
+                        error = null
+                    )
+                }
+                val cleanTitle = SpotifyResolver.formatDisplayTitle(match.track.artist, match.track.title)
+                    .ifBlank { activeJob.title }
+                val effectiveFormat = if (activeJob.format.isAudio) activeJob.format else audioMp3Format()
+                activeJob = activeJob.copy(
+                    url = match.matchedUrl,
+                    title = if (activeJob.title.startsWith("http", ignoreCase = true) || activeJob.title.startsWith("spotify:", ignoreCase = true) || activeJob.title.isBlank()) cleanTitle else activeJob.title,
+                    format = effectiveFormat,
+                    thumbnailUrl = activeJob.thumbnailUrl ?: match.track.thumbnailUrl
+                )
+                emitProgress(
+                    job.copy(
+                        title = activeJob.title,
+                        format = activeJob.format,
+                        thumbnailUrl = activeJob.thumbnailUrl,
+                        status = DownloadStatus.DOWNLOADING,
+                        progress = latestProgress,
+                        speedText = "Fetching audio…",
+                        etaText = "",
+                        error = null
+                    )
+                )
+            }
+
+            val directExt = getUrlExtension(activeJob.url)
             val downloadedFile = if (directExt != null && directExt in DIRECT_DOWNLOAD_EXTS) {
-                downloadDirectHttp(appCtx, job, tmpDir, directExt, isResume, emitProgress)
+                downloadDirectHttp(appCtx, activeJob, tmpDir, directExt, isResume, emitProgress)
             } else {
-                downloadWithYoutubeDl(appCtx, job, tmpDir, isResume, emitProgress)
+                downloadWithYoutubeDl(appCtx, activeJob, tmpDir, isResume, emitProgress)
             }
 
             currentCoroutineContext().ensureActive()
@@ -521,12 +613,15 @@ object MediaRepository {
                 throw IllegalStateException("File missing after download")
             }
 
-            val finalExt = downloadedFile.extension.lowercase(Locale.US).ifEmpty { job.format.ext.lowercase(Locale.US) }
-            val displayName = buildSafeFilename(job.title, finalExt)
-            val mimeType = resolveMimeType(finalExt, job.format.isAudio)
+            val finalExt = downloadedFile.extension.lowercase(Locale.US).ifEmpty { activeJob.format.ext.lowercase(Locale.US) }
+            val displayName = buildSafeFilename(activeJob.title, finalExt)
+            val mimeType = resolveMimeType(finalExt, activeJob.format.isAudio)
 
             emitProgress(
                 job.copy(
+                    title = activeJob.title,
+                    format = activeJob.format,
+                    thumbnailUrl = activeJob.thumbnailUrl,
                     status = DownloadStatus.MERGING,
                     progress = maxOf(latestProgress, 99f),
                     speedText = "Saving to phone…",
@@ -537,6 +632,9 @@ object MediaRepository {
             val savedUri = saveToPublicDownloads(appCtx, downloadedFile, displayName, mimeType)
 
             val completed = job.copy(
+                title = activeJob.title,
+                format = activeJob.format,
+                thumbnailUrl = activeJob.thumbnailUrl,
                 status = DownloadStatus.COMPLETED,
                 progress = 100f,
                 speedText = "",

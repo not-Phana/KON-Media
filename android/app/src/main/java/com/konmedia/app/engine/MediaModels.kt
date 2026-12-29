@@ -95,7 +95,12 @@ fun formatSize(bytes: Long): String {
 }
 
 fun extractFirstUrl(text: String): String? {
-    val match = URL_REGEX.find(text) ?: return null
-    val raw = match.value.trimEnd('.', ',', ';', ':', '!', '?', ')', ']', '}', '"', '\'')
-    return raw.takeIf { it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true) }
+    val match = URL_REGEX.find(text)
+    if (match != null) {
+        val raw = match.value.trimEnd('.', ',', ';', ':', '!', '?', ')', ']', '}', '"', '\'')
+        if (raw.startsWith("http://", ignoreCase = true) || raw.startsWith("https://", ignoreCase = true)) {
+            return raw
+        }
+    }
+    return SpotifyResolver.extractSpotifyUriAsUrl(text)
 }

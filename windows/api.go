@@ -30,6 +30,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("/api/dashboard", s.handleDashboard)
 	mux.HandleFunc("/api/search", s.handleSearch)
 	mux.HandleFunc("/api/info", s.handleInfo)
+	mux.HandleFunc("/api/spotify/match", s.handleSpotifyMatch)
 	mux.HandleFunc("/api/stream", s.handleStream)
 	mux.HandleFunc("/api/downloads", s.handleDownloads)
 	mux.HandleFunc("/api/downloads/action", s.handleDownloadAction)
@@ -174,6 +175,27 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"title": title, "streamUrl": streamURL})
+}
+
+func (s *Server) handleSpotifyMatch(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+		return
+	}
+	var req struct {
+		URL   string `json:"url"`
+		Title string `json:"title"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid JSON"})
+		return
+	}
+	res, err := s.engine.MatchSpotifyTrack(req.URL, req.Title)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 func (s *Server) handleDownloads(w http.ResponseWriter, r *http.Request) {
