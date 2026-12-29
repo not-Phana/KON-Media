@@ -4,19 +4,33 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/url"
 	"regexp"
+	"sort"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
+	"unicode"
 )
 
 var (
-	spotifyIDRe       = regexp.MustCompile(`^[A-Za-z0-9]{15,32}$`)
-	spotifyNextDataRe = regexp.MustCompile(`(?s)<script[^>]+id="__NEXT_DATA__"[^>]*>(.*?)</script>`)
-	spotifyURIRe      = regexp.MustCompile(`(?i)^spotify:(track|album|playlist):([A-Za-z0-9]{15,32})$`)
-	spotifyLocaleRe   = regexp.MustCompile(`(?i)^intl-[a-z]{2}(?:-[a-z]{2})?$`)
+	spotifyIDRe         = regexp.MustCompile(`^[A-Za-z0-9]{15,32}$`)
+	spotifyNextDataRe   = regexp.MustCompile(`(?s)<script[^>]+id="__NEXT_DATA__"[^>]*>(.*?)</script>`)
+	spotifyURIRe        = regexp.MustCompile(`(?i)^spotify:(track|album|playlist):([A-Za-z0-9]{15,32})$`)
+	spotifyURIFindRe    = regexp.MustCompile(`(?i)spotify:(track|album|playlist):([A-Za-z0-9]{15,32})`)
+	spotifyLocaleRe     = regexp.MustCompile(`(?i)^intl-[a-z]{2}(?:-[a-z]{2})?$`)
+	httpURLFindRe       = regexp.MustCompile(`(?i)https?://[^\s<>'"\]]+`)
+	spotifyOpenLinkInRe = regexp.MustCompile(`(?i)https?://open\.spotify\.com/(?:intl-[a-z]{2}(?:-[a-z]{2})?/)?(?:embed/)?(track|album|playlist)/([A-Za-z0-9]{15,32})`)
+	metaRefreshRe       = regexp.MustCompile(`(?is)<meta[^>]+http-equiv=["']refresh["'][^>]+content=["'][^"']*url=([^"';\s>]+)`)
+	ogMetaRe            = regexp.MustCompile(`(?is)<meta[^>]+(?:property|name)=["']([^"']+)["'][^>]+content=["']([^"']*)["']`)
+	ogMetaRevRe         = regexp.MustCompile(`(?is)<meta[^>]+content=["']([^"']*)["'][^>]+(?:property|name)=["']([^"']+)["']`)
+	htmlTitleTagRe      = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)
+	featClauseRe        = regexp.MustCompile(`(?i)\s*[\(\[](?:feat\.?|ft\.?|featuring|with)\s+[^\)\]]+[\)\]]`)
+	remasterSuffixRe    = regexp.MustCompile(`(?i)\s*[-–—]\s*(?:\d{4}\s+)?(?:remaster(?:ed)?(?:\s+\d{4})?|radio\s+edit|single\s+version|album\s+version|explicit|clean|bonus\s+track|original\s+mix).*$`)
 )
 
 type SpotifyRef struct {
@@ -43,40 +57,92 @@ type SpotifyCollection struct {
 	Tracks       []SpotifyTrack `json:"tracks"`
 }
 
-type SpotifyMatchResult struct {
-	Track        SpotifyTrack `json:"track"`
-	MatchedURL   string       `json:"matchedUrl"`
-	MatchedID    string       `json:"matchedId"`
-	MatchedTitle string       `json:"matchedTitle"`
-	Uploader     string       `json:"uploader"`
-	DurationSec  int64        `json:"durationSec"`
-	Score        int          `json:"score"`
+type SpotifyCandidate struct {
+	URL            string `json:"url"`
+	ID             string `json:"id"`
+	Title          string `json:"title"`
+	Uploader       string `json:"uploader"`
+	DurationSec    int64  `json:"durationSec"`
+	OfficialArtist bool   `json:"officialArtist,omitempty"`
+	Score          int    `json:"score"`
 }
+
+type SpotifyMatchResult struct {
+	Track        SpotifyTrack       `json:"track"`
+	MatchedURL   string             `json:"matchedUrl"`
+	MatchedID    string             `json:"matchedId"`
+	MatchedTitle string             `json:"matchedTitle"`
+	Uploader     string             `json:"uploader"`
+	DurationSec  int64              `json:"durationSec"`
+	Score        int                `json:"score"`
+	Candidates   []SpotifyCandidate `json:"candidates,omitempty"`
+}
+
+type cachedSpotifyMatch struct {
+	at  time.Time
+	res *SpotifyMatchResult
+}
+
+var (
+	spotifyMatchCacheMu sync.Mutex
+	spotifyMatchCache   = make(map[string]cachedSpotifyMatch)
+)
+
+const spotifyMatchCacheTTL = 10 * time.Minute
 
 func isSpotifyHostname(hostname string) bool {
 	h := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(hostname), "."))
-	if h == "spotify.com" || h == "spotify.link" {
+	switch h {
+	case "spotify.com", "spotify.link", "spotify.app.link":
 		return true
 	}
-	return strings.HasSuffix(h, ".spotify.com") || strings.HasSuffix(h, ".spotify.link")
+	return strings.HasSuffix(h, ".spotify.com") ||
+		strings.HasSuffix(h, ".spotify.link") ||
+		strings.HasSuffix(h, ".spotify.app.link")
 }
 
-// normalizeSpotifyInput converts spotify:track:/album:/playlist: URIs to canonical https://open.spotify.com URLs.
+// extractFirstURL extracts the first HTTP(S) URL or spotify: URI from shared text/clipboard content.
+func extractFirstURL(text string) string {
+	s := strings.TrimSpace(text)
+	if s == "" {
+		return ""
+	}
+	if m := httpURLFindRe.FindString(s); m != "" {
+		clean := strings.TrimRight(m, ".,;:!?)]}\"'")
+		low := strings.ToLower(clean)
+		if strings.HasPrefix(low, "http://") || strings.HasPrefix(low, "https://") {
+			return clean
+		}
+	}
+	if m := spotifyURIFindRe.FindStringSubmatch(s); m != nil {
+		return fmt.Sprintf("https://open.spotify.com/%s/%s", strings.ToLower(m[1]), m[2])
+	}
+	return ""
+}
+
+// normalizeSpotifyInput converts spotify:track:/album:/playlist: URIs (even inside share text) to canonical URLs.
 func normalizeSpotifyInput(raw string) string {
 	s := strings.TrimSpace(raw)
 	if m := spotifyURIRe.FindStringSubmatch(s); m != nil {
 		return fmt.Sprintf("https://open.spotify.com/%s/%s", strings.ToLower(m[1]), m[2])
 	}
+	if ext := extractFirstURL(s); ext != "" && isSpotifyHostURL(ext) {
+		return ext
+	}
 	return s
 }
 
-func isSpotifyURL(raw string) bool {
-	norm := normalizeSpotifyInput(raw)
-	u, err := url.Parse(norm)
+func isSpotifyHostURL(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil {
 		return false
 	}
 	return isSpotifyHostname(u.Hostname())
+}
+
+func isSpotifyURL(raw string) bool {
+	norm := normalizeSpotifyInput(raw)
+	return isSpotifyHostURL(norm)
 }
 
 func parseSpotifyRef(raw string) *SpotifyRef {
@@ -127,6 +193,7 @@ func isSpotifyTrackURL(raw string) bool {
 
 func cleanSpotifySpace(s string) string {
 	s = strings.ReplaceAll(s, "\u00a0", " ")
+	s = strings.ReplaceAll(s, "\u200b", "")
 	return strings.Join(strings.Fields(s), " ")
 }
 
@@ -139,10 +206,68 @@ func formatSpotifyDisplayTitle(artist, title string) string {
 	if a == "" {
 		return t
 	}
-	if strings.Contains(strings.ToLower(t), strings.ToLower(a)) {
+	if strings.Contains(foldSpotifyText(t), foldSpotifyText(a)) {
 		return t
 	}
 	return a + " - " + t
+}
+
+func cleanSpotifyQueryTitle(title string) string {
+	t := cleanSpotifySpace(title)
+	t = featClauseRe.ReplaceAllString(t, " ")
+	t = remasterSuffixRe.ReplaceAllString(t, "")
+	t = cleanSpotifySpace(t)
+	if t == "" {
+		return cleanSpotifySpace(title)
+	}
+	return t
+}
+
+func extractSpotifyRefFromHTMLBody(body string) *SpotifyRef {
+	if m := spotifyOpenLinkInRe.FindStringSubmatch(body); m != nil {
+		kind := strings.ToLower(m[1])
+		id := m[2]
+		return &SpotifyRef{
+			Type:         kind,
+			ID:           id,
+			CanonicalURL: fmt.Sprintf("https://open.spotify.com/%s/%s", kind, id),
+		}
+	}
+	if m := metaRefreshRe.FindStringSubmatch(body); m != nil {
+		target := html.UnescapeString(strings.TrimSpace(m[1]))
+		if ref := parseSpotifyRef(target); ref != nil {
+			return ref
+		}
+	}
+	for _, prop := range parseMetaTags(body) {
+		if ref := parseSpotifyRef(prop); ref != nil {
+			return ref
+		}
+	}
+	return nil
+}
+
+func parseMetaTags(body string) map[string]string {
+	out := make(map[string]string)
+	for _, m := range ogMetaRe.FindAllStringSubmatch(body, -1) {
+		k := strings.ToLower(strings.TrimSpace(m[1]))
+		v := cleanSpotifySpace(html.UnescapeString(m[2]))
+		if k != "" && v != "" {
+			if _, exists := out[k]; !exists {
+				out[k] = v
+			}
+		}
+	}
+	for _, m := range ogMetaRevRe.FindAllStringSubmatch(body, -1) {
+		k := strings.ToLower(strings.TrimSpace(m[2]))
+		v := cleanSpotifySpace(html.UnescapeString(m[1]))
+		if k != "" && v != "" {
+			if _, exists := out[k]; !exists {
+				out[k] = v
+			}
+		}
+	}
+	return out
 }
 
 func (e *MediaEngine) resolveSpotifyRef(raw string) (*SpotifyRef, error) {
@@ -158,7 +283,7 @@ func (e *MediaEngine) resolveSpotifyRef(raw string) (*SpotifyRef, error) {
 		return nil, errors.New("not a Spotify URL")
 	}
 
-	// Follow redirects for spotify.link / share URLs (staying strictly on Spotify hosts).
+	// Follow redirects (both HTTP 3xx and HTML meta/JS landing pages) strictly on Spotify hosts.
 	cur := u.String()
 	client := &http.Client{
 		Timeout: 10 * time.Second,
@@ -172,13 +297,19 @@ func (e *MediaEngine) resolveSpotifyRef(raw string) (*SpotifyRef, error) {
 			break
 		}
 		req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+		req.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
 		resp, err := client.Do(req)
 		if err != nil {
 			break
 		}
 		loc := resp.Header.Get("Location")
 		code := resp.StatusCode
+		var body []byte
+		if code >= 200 && code < 300 {
+			body, _ = io.ReadAll(io.LimitReader(resp.Body, 512*1024))
+		}
 		_ = resp.Body.Close()
+
 		if code >= 300 && code < 400 && loc != "" {
 			nextURL, err := u.Parse(loc)
 			if err != nil {
@@ -193,6 +324,11 @@ func (e *MediaEngine) resolveSpotifyRef(raw string) (*SpotifyRef, error) {
 			}
 			u = nextURL
 			continue
+		}
+		if len(body) > 0 {
+			if ref := extractSpotifyRefFromHTMLBody(string(body)); ref != nil {
+				return ref, nil
+			}
 		}
 		break
 	}
@@ -224,8 +360,74 @@ func (e *MediaEngine) fetchSpotifyOEmbed(canonicalURL string) (title, thumb stri
 	return cleanSpotifySpace(payload.Title), strings.TrimSpace(payload.ThumbnailURL)
 }
 
-func extractSpotifyEntityFromHTML(html string) (map[string]any, error) {
-	m := spotifyNextDataRe.FindStringSubmatch(html)
+func (e *MediaEngine) fetchSpotifyOpenGraph(ref *SpotifyRef) *SpotifyTrack {
+	req, err := http.NewRequest("GET", ref.CanonicalURL, nil)
+	if err != nil {
+		return nil
+	}
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+	req.Header.Set("Accept-Language", "en-US,en;q=0.9")
+	resp, err := e.httpClient.Do(req)
+	if err != nil {
+		return nil
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1*1024*1024))
+	if err != nil || len(body) == 0 {
+		return nil
+	}
+	s := string(body)
+	meta := parseMetaTags(s)
+
+	title := meta["og:title"]
+	if title == "" {
+		if m := htmlTitleTagRe.FindStringSubmatch(s); m != nil {
+			title = cleanSpotifySpace(html.UnescapeString(m[1]))
+			title = strings.TrimSuffix(title, "| Spotify")
+			if idx := strings.Index(title, " - song and lyrics by "); idx > 0 {
+				title = strings.TrimSpace(title[:idx])
+			} else if idx := strings.Index(title, " - song by "); idx > 0 {
+				title = strings.TrimSpace(title[:idx])
+			}
+		}
+	}
+	if title == "" || strings.EqualFold(title, "Spotify") {
+		return nil
+	}
+
+	artist := meta["music:musician_description"]
+	if artist == "" {
+		desc := meta["og:description"]
+		// Typical Spotify og:description: "Artist · Album · Song · 2020" or "Listen to X on Spotify. Artist · Song · 2020."
+		if idx := strings.Index(desc, ". "); idx > 0 && strings.HasPrefix(strings.ToLower(desc), "listen to ") {
+			desc = desc[idx+2:]
+		}
+		if parts := strings.Split(desc, "·"); len(parts) >= 2 {
+			artist = cleanSpotifySpace(parts[0])
+		}
+	}
+	var durSec int64
+	if rawDur := meta["music:duration"]; rawDur != "" {
+		if n, err := strconv.ParseInt(rawDur, 10, 64); err == nil && n > 0 {
+			durSec = n
+		}
+	}
+	thumb := meta["og:image"]
+	return &SpotifyTrack{
+		ID:           ref.ID,
+		Title:        title,
+		Artist:       artist,
+		DurationSec:  durSec,
+		ThumbnailURL: thumb,
+		CanonicalURL: ref.CanonicalURL,
+	}
+}
+
+func extractSpotifyEntityFromHTML(htmlBody string) (map[string]any, error) {
+	m := spotifyNextDataRe.FindStringSubmatch(htmlBody)
 	if m == nil {
 		return nil, errors.New("Spotify embed metadata missing")
 	}
@@ -378,17 +580,44 @@ func (e *MediaEngine) FetchSpotifyTrack(rawURL string) (*SpotifyTrack, error) {
 	oeTitle, oeThumb := e.fetchSpotifyOEmbed(ref.CanonicalURL)
 	ent, err := e.fetchSpotifyEntity(ref)
 	if err != nil {
-		if oeTitle == "" {
-			return nil, fmt.Errorf("could not load Spotify track info: %w", err)
+		if og := e.fetchSpotifyOpenGraph(ref); og != nil {
+			if og.ThumbnailURL == "" {
+				og.ThumbnailURL = oeThumb
+			}
+			if og.Title == "" {
+				og.Title = oeTitle
+			}
+			if og.Title != "" {
+				return og, nil
+			}
 		}
-		return &SpotifyTrack{
-			ID:           ref.ID,
-			Title:        oeTitle,
-			ThumbnailURL: oeThumb,
-			CanonicalURL: ref.CanonicalURL,
-		}, nil
+		if oeTitle != "" {
+			return &SpotifyTrack{
+				ID:           ref.ID,
+				Title:        oeTitle,
+				ThumbnailURL: oeThumb,
+				CanonicalURL: ref.CanonicalURL,
+			}, nil
+		}
+		return nil, fmt.Errorf("could not load Spotify track info: %w", err)
 	}
 	tr := parseSpotifyTrackEntity(ref, ent, oeThumb)
+	if tr.Title == "" || tr.Artist == "" || tr.DurationSec == 0 {
+		if og := e.fetchSpotifyOpenGraph(ref); og != nil {
+			if tr.Title == "" {
+				tr.Title = og.Title
+			}
+			if tr.Artist == "" {
+				tr.Artist = og.Artist
+			}
+			if tr.DurationSec == 0 {
+				tr.DurationSec = og.DurationSec
+			}
+			if tr.ThumbnailURL == "" {
+				tr.ThumbnailURL = og.ThumbnailURL
+			}
+		}
+	}
 	if tr.Title == "" {
 		tr.Title = oeTitle
 	}
@@ -444,120 +673,225 @@ func (e *MediaEngine) ExpandSpotifyBatch(rawURL string) ([]BatchEntry, string, e
 	return entries, col.Title, nil
 }
 
-func splitAlphaNumTokens(s string) []string {
-	low := strings.ToLower(s)
+var latinFoldMap = map[rune]rune{
+	'à': 'a', 'á': 'a', 'â': 'a', 'ã': 'a', 'ä': 'a', 'å': 'a', 'ā': 'a', 'ă': 'a', 'ą': 'a',
+	'ç': 'c', 'ć': 'c', 'č': 'c',
+	'ď': 'd', 'đ': 'd',
+	'è': 'e', 'é': 'e', 'ê': 'e', 'ë': 'e', 'ē': 'e', 'ė': 'e', 'ę': 'e', 'ě': 'e',
+	'ğ': 'g', 'ģ': 'g',
+	'ì': 'i', 'í': 'i', 'î': 'i', 'ï': 'i', 'ī': 'i', 'į': 'i',
+	'ķ': 'k',
+	'ĺ': 'l', 'ļ': 'l', 'ľ': 'l', 'ł': 'l',
+	'ñ': 'n', 'ń': 'n', 'ņ': 'n', 'ň': 'n',
+	'ò': 'o', 'ó': 'o', 'ô': 'o', 'õ': 'o', 'ö': 'o', 'ø': 'o', 'ō': 'o', 'ő': 'o',
+	'ŕ': 'r', 'ř': 'r',
+	'ś': 's', 'ş': 's', 'š': 's', 'ș': 's',
+	'ť': 't', 'ț': 't',
+	'ù': 'u', 'ú': 'u', 'û': 'u', 'ü': 'u', 'ū': 'u', 'ů': 'u', 'ű': 'u', 'ų': 'u',
+	'ý': 'y', 'ÿ': 'y',
+	'ź': 'z', 'ż': 'z', 'ž': 'z',
+}
+
+// foldSpotifyText lowercases and folds common Latin diacritics (ROSÉ -> rose)
+// while preserving non-Latin scripts and combining marks (Khmer, Japanese, Korean, Thai, etc.).
+func foldSpotifyText(s string) string {
+	low := strings.ToLower(cleanSpotifySpace(s))
+	var b strings.Builder
+	b.Grow(len(low))
+	for _, r := range low {
+		if rep, ok := latinFoldMap[r]; ok {
+			b.WriteRune(rep)
+			continue
+		}
+		if unicode.Is(unicode.Mn, r) && r < 0x0370 {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// splitUnicodeTokens keeps Unicode letters, combining marks, and digits so Khmer/CJK/Thai/Latin all match.
+func splitUnicodeTokens(s string) []string {
+	folded := foldSpotifyText(s)
 	var out []string
 	var cur strings.Builder
-	for _, r := range low {
-		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+	flush := func() {
+		if cur.Len() == 0 {
+			return
+		}
+		tok := cur.String()
+		runes := []rune(tok)
+		if len(runes) > 1 || (len(runes) == 1 && runes[0] > 127) {
+			out = append(out, tok)
+		}
+		cur.Reset()
+	}
+	for _, r := range folded {
+		if unicode.IsLetter(r) || unicode.IsMark(r) || unicode.IsDigit(r) {
 			cur.WriteRune(r)
-		} else if cur.Len() > 0 {
-			tok := cur.String()
-			if len(tok) > 1 {
-				out = append(out, tok)
-			}
-			cur.Reset()
+		} else {
+			flush()
 		}
 	}
-	if cur.Len() > 1 {
-		out = append(out, cur.String())
-	}
+	flush()
 	return out
 }
 
 func scoreYouTubeAudioMatch(cand SearchResult, sp SpotifyTrack) int {
-	candTitle := strings.ToLower(cand.Title)
-	candUp := strings.ToLower(cand.Uploader)
-	spTitle := strings.ToLower(sp.Title)
-	spArtist := strings.ToLower(sp.Artist)
+	candTitle := foldSpotifyText(cand.Title)
+	candUp := foldSpotifyText(cand.Uploader)
+	candTitleNoSp := strings.ReplaceAll(candTitle, " ", "")
+	candUpNoSp := strings.ReplaceAll(candUp, " ", "")
+	spTitle := foldSpotifyText(sp.Title)
+	spTitleClean := foldSpotifyText(cleanSpotifyQueryTitle(sp.Title))
+	spArtist := foldSpotifyText(sp.Artist)
 
 	score := 0
 
-	// Title token overlap
-	titleTokens := splitAlphaNumTokens(spTitle)
+	// 1. Title token overlap (Unicode-aware, checks cleaned title so "(feat. X)" doesn't hurt official uploads)
+	titleTokens := splitUnicodeTokens(spTitleClean)
+	if len(titleTokens) == 0 {
+		titleTokens = splitUnicodeTokens(spTitle)
+	}
 	if len(titleTokens) > 0 {
 		matched := 0
 		for _, tok := range titleTokens {
-			if strings.Contains(candTitle, tok) {
+			if strings.Contains(candTitle, tok) || (len([]rune(tok)) >= 3 && strings.Contains(candTitleNoSp, tok)) {
 				matched++
 			}
 		}
-		score += (matched * 45) / len(titleTokens)
-	}
-
-	// Artist match (use primary artist before comma)
-	primaryArtist := strings.TrimSpace(strings.Split(spArtist, ",")[0])
-	if primaryArtist != "" {
-		if strings.Contains(candTitle, primaryArtist) {
-			score += 20
-		}
-		if strings.Contains(candUp, primaryArtist) {
-			score += 25
+		score += (matched * 50) / len(titleTokens)
+		if matched == 0 && len(titleTokens) >= 2 {
+			score -= 45
 		}
 	}
 
-	// Official audio / Topic channel preference
-	if strings.Contains(candUp, " - topic") {
+	// 2. Artist matching (supports collaborations like "ROSÉ, Bruno Mars" and spacing variants like "Sinn Si Samouth")
+	rawArtists := strings.Split(spArtist, ",")
+	var artists []string
+	for _, a := range rawArtists {
+		if t := strings.TrimSpace(a); t != "" {
+			artists = append(artists, t)
+		}
+	}
+	primary := ""
+	if len(artists) > 0 {
+		primary = artists[0]
+	}
+	anyArtistMatched := false
+	for _, ar := range artists {
+		arNoSp := strings.ReplaceAll(ar, " ", "")
+		inTitle := strings.Contains(candTitle, ar) || (len([]rune(arNoSp)) >= 4 && strings.Contains(candTitleNoSp, arNoSp))
+		inUp := strings.Contains(candUp, ar) || (len([]rune(arNoSp)) >= 4 && strings.Contains(candUpNoSp, arNoSp))
+		if inTitle {
+			if ar == primary {
+				score += 22
+			} else {
+				score += 10
+			}
+			anyArtistMatched = true
+		}
+		if inUp {
+			if ar == primary {
+				score += 28
+			} else {
+				score += 14
+			}
+			anyArtistMatched = true
+		}
+	}
+	if len(artists) > 0 && !anyArtistMatched {
+		score -= 50
+	}
+
+	// 3. Official artist / Topic / VEVO authenticity
+	switch {
+	case cand.OfficialArtist:
+		score += 30
+	case strings.Contains(candUp, " - topic"):
+		score += 28
+	case strings.Contains(candUp, "vevo"):
 		score += 22
-	}
-	if strings.Contains(candUp, "vevo") {
-		score += 18
-	}
-	if strings.Contains(candTitle, "official audio") {
-		score += 18
-	} else if strings.Contains(candTitle, "audio") || strings.Contains(candTitle, "lyrics") {
-		score += 8
-	}
-	if strings.Contains(candTitle, "official video") || strings.Contains(candTitle, "official music video") {
-		score += 5
+	case cand.Verified:
+		score += 6
 	}
 
-	// Duration closeness (huge signal for matching the exact studio track!)
+	// 4. Studio audio preference (audio/visualizer/lyric tend to match studio duration better than skit-heavy MVs)
+	switch {
+	case strings.Contains(candTitle, "official audio"):
+		score += 20
+	case strings.Contains(candTitle, "visualizer"):
+		score += 12
+	case strings.Contains(candTitle, "official lyric") || strings.Contains(candTitle, "lyric video"):
+		score += 10
+	case strings.Contains(candTitle, "audio") || strings.Contains(candTitle, "lyrics"):
+		score += 8
+	case strings.Contains(candTitle, "official music video") || strings.Contains(candTitle, "official video"):
+		score += 4
+	}
+
+	// 5. Strict duration closeness (strongest guarantee it's the exact same recording!)
 	if sp.DurationSec > 0 && cand.DurationSec > 0 {
 		diff := cand.DurationSec - sp.DurationSec
 		if diff < 0 {
 			diff = -diff
 		}
 		switch {
-		case diff <= 5:
-			score += 35
+		case diff <= 3:
+			score += 48
+		case diff <= 7:
+			score += 38
 		case diff <= 15:
-			score += 22
-		case diff <= 30:
-			score += 10
-		case diff > 90:
-			score -= 35
+			score += 20
+		case diff <= 25:
+			score += 5
 		case diff > 60:
-			score -= 20
+			score -= 55
+		case diff > 35:
+			score -= 35
+		default:
+			score -= 15
 		}
 	}
 
-	// Penalize covers, karaoke, slowed, nightcore, live, reaction, loops unless Spotify title contains them
+	// 6. Penalize covers, karaoke, slowed, nightcore, live, remixes, reactions, loops (title + channel for key words!)
 	penalties := []struct {
-		word string
-		pen  int
+		word      string
+		pen       int
+		checkChan bool
 	}{
-		{"cover", 45},
-		{"karaoke", 55},
-		{"instrumental", 40},
-		{"nightcore", 50},
-		{"slowed", 45},
-		{"reverb", 35},
-		{"sped up", 45},
-		{"8d", 40},
-		{"remix", 35},
-		{"live", 25},
-		{"reaction", 55},
-		{"tutorial", 55},
-		{"piano", 30},
-		{"acoustic", 25},
-		{"1 hour", 60},
-		{"10 hours", 60},
-		{"loop", 45},
-		{"shorts", 40},
+		{"cover", 55, true},
+		{"karaoke", 65, true},
+		{"instrumental", 45, false},
+		{"nightcore", 60, true},
+		{"slowed", 55, false},
+		{"reverb", 40, false},
+		{"sped up", 55, false},
+		{"8d", 45, false},
+		{"remix", 45, false},
+		{"live", 35, false},
+		{"reaction", 65, true},
+		{"tutorial", 65, true},
+		{"piano", 35, false},
+		{"acoustic", 30, false},
+		{"1 hour", 70, false},
+		{"10 hours", 70, false},
+		{"loop", 50, false},
+		{"shorts", 50, false},
+		{"parody", 60, true},
+		{"mashup", 55, false},
+		{"english version", 40, false},
+		{"ringtone", 60, false},
+		{"teaser", 55, false},
+		{"trailer", 55, false},
+		{"concert", 40, false},
+		{"fancam", 55, false},
 	}
 	for _, p := range penalties {
-		if strings.Contains(candTitle, p.word) && !strings.Contains(spTitle, p.word) {
+		inTitle := strings.Contains(candTitle, p.word)
+		inChan := p.checkChan && strings.Contains(candUp, p.word)
+		if (inTitle || inChan) && !strings.Contains(spTitle, p.word) {
 			score -= p.pen
 		}
 	}
@@ -565,55 +899,147 @@ func scoreYouTubeAudioMatch(cand SearchResult, sp SpotifyTrack) int {
 }
 
 func (e *MediaEngine) MatchSpotifyTrack(rawURL, hintTitle string) (*SpotifyMatchResult, error) {
+	norm := normalizeSpotifyInput(rawURL)
+	cacheKey := norm
+	if ref := parseSpotifyRef(norm); ref != nil {
+		cacheKey = ref.CanonicalURL
+	}
+	spotifyMatchCacheMu.Lock()
+	if c, ok := spotifyMatchCache[cacheKey]; ok && time.Since(c.at) < spotifyMatchCacheTTL && c.res != nil {
+		spotifyMatchCacheMu.Unlock()
+		return c.res, nil
+	}
+	spotifyMatchCacheMu.Unlock()
+
 	var tr *SpotifyTrack
-	if ref, err := e.resolveSpotifyRef(rawURL); err == nil && ref.Type == "track" {
+	if ref, err := e.resolveSpotifyRef(norm); err == nil && ref.Type == "track" {
 		if fetched, ferr := e.FetchSpotifyTrack(ref.CanonicalURL); ferr == nil {
 			tr = fetched
 		}
 	}
 	if tr == nil {
 		hint := cleanSpotifySpace(hintTitle)
-		if hint == "" || strings.HasPrefix(strings.ToLower(hint), "http") {
-			return nil, errors.New("could not load Spotify track details")
+		if hint == "" || strings.HasPrefix(strings.ToLower(hint), "http") || strings.HasPrefix(strings.ToLower(hint), "spotify:") {
+			return nil, errors.New("could not load Spotify track details — check the link and internet")
 		}
-		tr = &SpotifyTrack{Title: hint, CanonicalURL: normalizeSpotifyInput(rawURL)}
+		tr = &SpotifyTrack{Title: hint, CanonicalURL: norm}
+		if idx := strings.Index(hint, " - "); idx > 0 {
+			tr.Artist = strings.TrimSpace(hint[:idx])
+			tr.Title = strings.TrimSpace(hint[idx+3:])
+		}
 	}
 
-	query := tr.Title
+	cleanTitle := cleanSpotifyQueryTitle(tr.Title)
+	primaryArtist := ""
 	if tr.Artist != "" {
-		primaryArtist := strings.TrimSpace(strings.Split(tr.Artist, ",")[0])
-		if !strings.Contains(strings.ToLower(tr.Title), strings.ToLower(primaryArtist)) {
-			query = primaryArtist + " " + tr.Title
-		}
+		primaryArtist = strings.TrimSpace(strings.Split(tr.Artist, ",")[0])
 	}
-	searchQuery := query + " official audio"
-
-	candidates, err := e.Search(searchQuery, 8)
-	if err != nil || len(candidates) == 0 {
-		// Retry without "official audio" suffix
-		candidates, err = e.Search(query, 8)
-		if err != nil || len(candidates) == 0 {
-			return nil, errors.New("could not find a matching YouTube audio stream for this Spotify song")
-		}
+	baseQuery := cleanTitle
+	if primaryArtist != "" && !strings.Contains(foldSpotifyText(cleanTitle), foldSpotifyText(primaryArtist)) {
+		baseQuery = primaryArtist + " " + cleanTitle
 	}
 
-	best := candidates[0]
-	bestScore := scoreYouTubeAudioMatch(best, *tr)
-	for _, cand := range candidates[1:] {
-		sc := scoreYouTubeAudioMatch(cand, *tr)
-		if sc > bestScore {
-			best = cand
-			bestScore = sc
+	seen := make(map[string]SearchResult)
+	addAll := func(items []SearchResult) {
+		for _, it := range items {
+			if it.ID == "" {
+				continue
+			}
+			if _, exists := seen[it.ID]; !exists {
+				seen[it.ID] = it
+			}
 		}
 	}
 
-	return &SpotifyMatchResult{
+	// Run 2 complementary raw searches (no title-dedupe!) so studio audio, Topic/Official Artist Channel,
+	// and lyric uploads are all compared head-to-head against the MV.
+	if res, err := e.searchRaw(baseQuery, 12); err == nil {
+		addAll(res)
+	}
+	if res, err := e.searchRaw(baseQuery+" official audio", 12); err == nil {
+		addAll(res)
+	}
+
+	scoreAll := func() []SpotifyCandidate {
+		cands := make([]SpotifyCandidate, 0, len(seen))
+		for _, r := range seen {
+			sc := scoreYouTubeAudioMatch(r, *tr)
+			cands = append(cands, SpotifyCandidate{
+				URL:            r.URL,
+				ID:             r.ID,
+				Title:          r.Title,
+				Uploader:       r.Uploader,
+				DurationSec:    r.DurationSec,
+				OfficialArtist: r.OfficialArtist,
+				Score:          sc,
+			})
+		}
+		sort.SliceStable(cands, func(i, j int) bool {
+			return cands[i].Score > cands[j].Score
+		})
+		return cands
+	}
+
+	ranked := scoreAll()
+	if len(ranked) == 0 || ranked[0].Score < 85 {
+		altQuery := strings.TrimSpace(tr.Title + " " + strings.ReplaceAll(tr.Artist, ",", " "))
+		if altQuery != "" && !strings.EqualFold(altQuery, baseQuery) {
+			if res, err := e.searchRaw(altQuery, 12); err == nil {
+				addAll(res)
+				ranked = scoreAll()
+			}
+		}
+	}
+	if len(ranked) == 0 {
+		return nil, errors.New("could not find a matching YouTube song for this Spotify track")
+	}
+
+	best := ranked[0]
+	// Collect up to 4 verified backup candidates so download falls back automatically if #1 is blocked/removed.
+	var verified []SpotifyCandidate
+	minBackupScore := best.Score - 45
+	if minBackupScore < 45 {
+		minBackupScore = 45
+	}
+	for _, c := range ranked {
+		if len(verified) == 0 {
+			verified = append(verified, c)
+			continue
+		}
+		if len(verified) >= 4 {
+			break
+		}
+		if c.Score < minBackupScore {
+			continue
+		}
+		if tr.DurationSec > 0 && c.DurationSec > 0 {
+			diff := c.DurationSec - tr.DurationSec
+			if diff < 0 {
+				diff = -diff
+			}
+			maxDiff := int64(20)
+			if c.OfficialArtist {
+				maxDiff = 35
+			}
+			if diff > maxDiff {
+				continue
+			}
+		}
+		verified = append(verified, c)
+	}
+
+	res := &SpotifyMatchResult{
 		Track:        *tr,
 		MatchedURL:   best.URL,
 		MatchedID:    best.ID,
 		MatchedTitle: best.Title,
 		Uploader:     best.Uploader,
 		DurationSec:  best.DurationSec,
-		Score:        bestScore,
-	}, nil
+		Score:        best.Score,
+		Candidates:   verified,
+	}
+	spotifyMatchCacheMu.Lock()
+	spotifyMatchCache[cacheKey] = cachedSpotifyMatch{at: time.Now(), res: res}
+	spotifyMatchCacheMu.Unlock()
+	return res, nil
 }

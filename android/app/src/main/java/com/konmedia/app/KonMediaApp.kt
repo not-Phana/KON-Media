@@ -74,6 +74,8 @@ class KonMediaApp : Application() {
             }
         }
 
+        fun isFfmpegReady(): Boolean = ffmpegInitialized
+
         fun ensureEngineReady(ctx: Context): Boolean {
             if (ytdlInitialized && ffmpegInitialized) return true
             val appCtx = ctx.applicationContext

@@ -977,11 +977,14 @@ func (a *nativeApp) toggleMaximize() {
 
 func (a *nativeApp) checkClipboard() {
 	raw := strings.TrimSpace(getClipboardText())
-	txt := normalizeSpotifyInput(raw)
+	txt := extractFirstURL(raw)
+	if txt == "" {
+		return
+	}
 	low := strings.ToLower(txt)
 	if (strings.HasPrefix(low, "http://") || strings.HasPrefix(low, "https://")) &&
 		(strings.Contains(low, "youtube.com") || strings.Contains(low, "youtu.be") ||
-			strings.Contains(low, "open.spotify.com") || strings.Contains(low, "spotify.link") ||
+			isSpotifyHostURL(txt) ||
 			strings.Contains(low, "tiktok.com") || strings.Contains(low, "instagram.com") ||
 			strings.Contains(low, "x.com") || strings.Contains(low, "twitter.com") ||
 			strings.Contains(low, "vimeo.com") || strings.Contains(low, "soundcloud.com")) &&
@@ -1156,23 +1159,23 @@ func (a *nativeApp) routeSpotifyLink(rawURL string) {
 }
 
 func (a *nativeApp) triggerSearch(raw string) {
-	q := normalizeSpotifyInput(strings.TrimSpace(raw))
+	q := strings.TrimSpace(raw)
 	if q == "" {
 		return
 	}
-	low := strings.ToLower(q)
-	if strings.HasPrefix(low, "http://") || strings.HasPrefix(low, "https://") {
-		if isSpotifyURL(q) {
-			a.routeSpotifyLink(q)
+	if ext := extractFirstURL(q); ext != "" {
+		low := strings.ToLower(ext)
+		if isSpotifyURL(ext) {
+			a.routeSpotifyLink(ext)
 			return
 		}
 		if strings.Contains(low, "list=") || strings.Contains(low, "/playlist") {
-			setEditText(a.editBatch, q)
+			setEditText(a.editBatch, ext)
 			a.setView(viewBatch)
 			a.expandBatch()
 			return
 		}
-		a.enqueueURL(q, q, "", appFormats[a.quickFmtIdx])
+		a.enqueueURL(ext, ext, "", appFormats[a.quickFmtIdx])
 		return
 	}
 	a.settings.AddRecentSearch(q)
@@ -1184,20 +1187,20 @@ func (a *nativeApp) triggerSearch(raw string) {
 }
 
 func (a *nativeApp) quickDownload() {
-	url := strings.TrimSpace(getEditText(a.editQuick))
-	if url == "" {
-		url = strings.TrimSpace(getClipboardText())
+	raw := strings.TrimSpace(getEditText(a.editQuick))
+	if raw == "" {
+		raw = strings.TrimSpace(getClipboardText())
 	}
-	url = normalizeSpotifyInput(url)
-	if url == "" {
+	if raw == "" {
 		a.toast("Paste URL")
 		return
 	}
-	low := strings.ToLower(url)
-	if !strings.HasPrefix(low, "http://") && !strings.HasPrefix(low, "https://") {
+	url := extractFirstURL(raw)
+	if url == "" {
 		a.toast("Invalid URL")
 		return
 	}
+	low := strings.ToLower(url)
 	if isSpotifyURL(url) {
 		setEditText(a.editQuick, "")
 		a.routeSpotifyLink(url)
@@ -1225,7 +1228,10 @@ func (a *nativeApp) enqueueURL(rawURL, title, thumb string, fmtOpt FormatOption)
 }
 
 func (a *nativeApp) watchOnline(rawURL, title string, isAudio bool) {
-	norm := normalizeSpotifyInput(rawURL)
+	norm := extractFirstURL(rawURL)
+	if norm == "" {
+		norm = normalizeSpotifyInput(rawURL)
+	}
 	if isSpotifyURL(norm) {
 		isAudio = true
 	}

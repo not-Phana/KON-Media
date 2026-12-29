@@ -10,7 +10,9 @@ data class SearchResult(
     val uploader: String,
     val durationSec: Long,
     val thumbnailUrl: String?,
-    val url: String
+    val url: String,
+    val officialArtist: Boolean = false,
+    val verified: Boolean = false
 )
 
 data class FormatOption(

@@ -27,12 +27,14 @@ import (
 )
 
 type SearchResult struct {
-	ID           string `json:"id"`
-	Title        string `json:"title"`
-	Uploader     string `json:"uploader"`
-	DurationSec  int64  `json:"durationSec"`
-	ThumbnailURL string `json:"thumbnailUrl"`
-	URL          string `json:"url"`
+	ID             string `json:"id"`
+	Title          string `json:"title"`
+	Uploader       string `json:"uploader"`
+	DurationSec    int64  `json:"durationSec"`
+	ThumbnailURL   string `json:"thumbnailUrl"`
+	URL            string `json:"url"`
+	OfficialArtist bool   `json:"officialArtist,omitempty"`
+	Verified       bool   `json:"verified,omitempty"`
 }
 
 type FormatOption struct {
@@ -151,17 +153,17 @@ type MediaEngine struct {
 	tmpRoot     string
 	historyPath string
 
-	mu            sync.RWMutex
-	jobs          []*DownloadJob
-	handles       map[string]*activeHandle
-	runningIDs    map[string]bool
-	workers       int
-	maxWorkers    int
-	engineVersion string
-	engineStatus  string
-	ytdlpReady    bool
-	ffmpegReady   bool
-	ffmpegStatus  string
+	mu             sync.RWMutex
+	jobs           []*DownloadJob
+	handles        map[string]*activeHandle
+	runningIDs     map[string]bool
+	workers        int
+	maxWorkers     int
+	engineVersion  string
+	engineStatus   string
+	ytdlpReady     bool
+	ffmpegReady    bool
+	ffmpegStatus   string
 	ffmpegPct      int
 	ffmpegBusy     bool
 	lastAutoUpdate time.Time
@@ -644,6 +646,30 @@ func (e *MediaEngine) Search(query string, limit int) ([]SearchResult, error) {
 	return results, err
 }
 
+// searchRaw returns YouTube results deduplicated ONLY by videoId (no title collapsing),
+// so Spotify exact-song matching can compare studio audio vs Official Artist Channel vs MV head-to-head.
+func (e *MediaEngine) searchRaw(query string, limit int) ([]SearchResult, error) {
+	q := strings.TrimSpace(query)
+	if q == "" {
+		return []SearchResult{}, nil
+	}
+	if limit <= 0 || limit > 25 {
+		limit = 12
+	}
+	results, err := e.searchInnerTube(q, limit)
+	if err == nil && len(results) > 0 {
+		return results, nil
+	}
+	bin := e.ytdlpPath()
+	if bin == "" {
+		if err != nil {
+			return nil, err
+		}
+		return []SearchResult{}, nil
+	}
+	return e.searchWithYtdlp(bin, q, limit)
+}
+
 var bracketTagRe = regexp.MustCompile(`\([^)]*\)|\[[^\]]*\]|\{[^}]*\}|【[^】]*】`)
 
 // normalizeSearchTitle lowercases a video title and strips bracketed tags and punctuation
@@ -768,14 +794,31 @@ func collectVideoRenderers(node any, out *[]SearchResult, seen map[string]bool, 
 					if thumb == "" && ytIDRe.MatchString(id) {
 						thumb = "https://i.ytimg.com/vi/" + id + "/hqdefault.jpg"
 					}
+					officialArtist, verified := false, false
+					if badges, ok := vr["ownerBadges"].([]any); ok {
+						for _, b := range badges {
+							bm, _ := b.(map[string]any)
+							mbr, _ := bm["metadataBadgeRenderer"].(map[string]any)
+							tip, _ := mbr["tooltip"].(string)
+							lowTip := strings.ToLower(tip)
+							if strings.Contains(lowTip, "official artist") {
+								officialArtist = true
+							}
+							if strings.Contains(lowTip, "verified") {
+								verified = true
+							}
+						}
+					}
 					seen[id] = true
 					*out = append(*out, SearchResult{
-						ID:           id,
-						Title:        title,
-						Uploader:     uploader,
-						DurationSec:  parseDurationSec(durText),
-						ThumbnailURL: thumb,
-						URL:          "https://www.youtube.com/watch?v=" + id,
+						ID:             id,
+						Title:          title,
+						Uploader:       uploader,
+						DurationSec:    parseDurationSec(durText),
+						ThumbnailURL:   thumb,
+						URL:            "https://www.youtube.com/watch?v=" + id,
+						OfficialArtist: officialArtist,
+						Verified:       verified,
 					})
 					if len(*out) >= limit {
 						return
@@ -913,8 +956,8 @@ func (e *MediaEngine) ExpandBatch(raw string) ([]BatchEntry, error) {
 	urls := make([]string, 0, len(lines))
 	seen := make(map[string]bool)
 	for _, ln := range lines {
-		u := normalizeSpotifyInput(strings.TrimSpace(ln))
-		if u == "" || (!strings.HasPrefix(strings.ToLower(u), "http://") && !strings.HasPrefix(strings.ToLower(u), "https://")) {
+		u := extractFirstURL(ln)
+		if u == "" {
 			continue
 		}
 		if !seen[u] {
@@ -1426,10 +1469,11 @@ func (e *MediaEngine) runJob(ctx context.Context, live *DownloadJob, snap Downlo
 
 	u, err := url.Parse(snap.URL)
 	var outFile string
+	var backupSpotifyURLs []string
 	if err == nil && isSpotifyURL(snap.URL) {
 		e.mu.Lock()
 		live.Status = StatusDownloading
-		live.SpeedText = "Matching song…"
+		live.SpeedText = "Matching exact song…"
 		live.SpeedBPS = 0
 		live.EtaText = ""
 		e.mu.Unlock()
@@ -1453,6 +1497,11 @@ func (e *MediaEngine) runJob(ctx context.Context, live *DownloadJob, snap Downlo
 				live.SpeedText = "Fetching audio…"
 				e.mu.Unlock()
 				snap.URL = matched.MatchedURL
+				for _, c := range matched.Candidates {
+					if c.URL != "" && c.URL != matched.MatchedURL {
+						backupSpotifyURLs = append(backupSpotifyURLs, c.URL)
+					}
+				}
 				if dispTitle != "" {
 					snap.Title = dispTitle
 				}
@@ -1471,6 +1520,22 @@ func (e *MediaEngine) runJob(ctx context.Context, live *DownloadJob, snap Downlo
 			outFile, err = e.downloadDirect(ctx, live, snap, tmpDir, ext, h)
 		} else {
 			outFile, err = e.downloadYtdlp(ctx, live, snap, tmpDir, h)
+			// If #1 matched YouTube upload is blocked/unavailable/region-locked, try verified exact-same-song backups.
+			for bi, bURL := range backupSpotifyURLs {
+				if err == nil || h.paused || h.killed || ctx.Err() != nil {
+					break
+				}
+				e.mu.Lock()
+				live.Status = StatusDownloading
+				live.Progress = 0
+				live.SpeedBPS = 0
+				live.EtaText = ""
+				live.SpeedText = fmt.Sprintf("Trying match %d/%d…", bi+2, len(backupSpotifyURLs)+1)
+				e.mu.Unlock()
+				clearTempFiles(tmpDir)
+				snap.URL = bURL
+				outFile, err = e.downloadYtdlp(ctx, live, snap, tmpDir, h)
+			}
 		}
 	}
 
