@@ -36,6 +36,7 @@ import com.konmedia.app.engine.AppUpdateInfo
 import com.konmedia.app.engine.AppUpdater
 import com.konmedia.app.engine.DownloadJob
 import com.konmedia.app.engine.DownloadService
+import com.konmedia.app.engine.DownloadStatus
 import com.konmedia.app.engine.FormatOption
 import com.konmedia.app.engine.ImageCache
 import com.konmedia.app.engine.LocalLibrary
@@ -107,6 +108,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         prefs = AppPrefs(this)
+        DownloadService.restoreIfNeeded(this)
 
         setupStyleStateLists()
         setupTopBar()
@@ -474,7 +476,31 @@ class MainActivity : AppCompatActivity() {
                     DownloadService.resume(this, job.id)
                 }
             },
-            onCancel = { job -> DownloadService.cancel(this, job.id) },
+            onCancel = { job ->
+                if (job.progress >= 1f && job.status != DownloadStatus.PAUSED) {
+                    MaterialAlertDialogBuilder(this)
+                        .setTitle("Stop at ${job.progress.toInt()}%?")
+                        .setMessage("Pause keeps your ${job.progress.toInt()}% progress so you can resume anytime on Wi-Fi.")
+                        .setPositiveButton("Pause & keep") { _, _ ->
+                            DownloadService.pause(this, job.id)
+                        }
+                        .setNegativeButton("Delete") { _, _ ->
+                            DownloadService.cancel(this, job.id)
+                        }
+                        .show()
+                } else if (job.progress >= 1f) {
+                    MaterialAlertDialogBuilder(this)
+                        .setTitle("Delete ${job.progress.toInt()}% saved?")
+                        .setMessage("This removes the saved partial download from your phone.")
+                        .setPositiveButton("Keep") { _, _ -> }
+                        .setNegativeButton("Delete") { _, _ ->
+                            DownloadService.cancel(this, job.id)
+                        }
+                        .show()
+                } else {
+                    DownloadService.cancel(this, job.id)
+                }
+            },
             onRetry = { job ->
                 if (prefs.wifiOnly && !MediaRepository.isOnWifi(this)) {
                     Toast.makeText(this, "Wi-Fi only", Toast.LENGTH_SHORT).show()
@@ -483,7 +509,7 @@ class MainActivity : AppCompatActivity() {
                 }
             },
             onWatch = { job -> playJob(job) },
-            onDismiss = { job -> DownloadService.dismiss(job.id) }
+            onDismiss = { job -> DownloadService.dismiss(this, job.id) }
         )
 
         binding.rvDownloads.apply {
@@ -493,7 +519,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.btnClearFinished.setOnClickListener {
-            DownloadService.clearFinished()
+            DownloadService.clearFinished(this)
         }
     }
 

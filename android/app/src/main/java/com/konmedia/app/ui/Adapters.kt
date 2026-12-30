@@ -237,7 +237,7 @@ class DownloadJobAdapter(
                 b.progressJob.isIndeterminate = false
                 b.progressJob.setProgressCompat(barValue, false)
                 b.progressJob.setIndicatorColor(COLOR_WARNING)
-                b.tvJobStats.text = if (waitingForWifi) "Connect to Wi-Fi to resume" else "Tap Resume to continue"
+                b.tvJobStats.text = if (waitingForWifi) "Saved · resumes on Wi-Fi" else "Saved · tap Resume to continue"
                 showActions(b, pause = false, resume = true, cancel = true, retry = false, watch = false, dismiss = false)
             }
 
@@ -286,14 +286,21 @@ class DownloadJobAdapter(
             }
 
             DownloadStatus.FAILED -> {
-                b.tvJobStatus.text = "Failed"
+                b.tvJobStatus.text = if (pctFloat >= 0.2f) "Stopped" else "Failed"
                 b.tvJobStatus.setTextColor(COLOR_DANGER)
-                b.tvJobPercent.visibility = View.GONE
+                if (pctFloat >= 0.2f) {
+                    b.tvJobPercent.text = "$pctInt%"
+                    b.tvJobPercent.setTextColor(COLOR_DANGER)
+                    b.tvJobPercent.visibility = View.VISIBLE
+                } else {
+                    b.tvJobPercent.visibility = View.GONE
+                }
                 b.tvJobSpeed.visibility = View.GONE
                 b.progressJob.isIndeterminate = false
                 b.progressJob.setProgressCompat(barValue, false)
                 b.progressJob.setIndicatorColor(COLOR_DANGER)
-                b.tvJobStats.text = job.error?.takeIf { it.isNotBlank() } ?: "Error"
+                val errText = job.error?.takeIf { it.isNotBlank() } ?: "Error"
+                b.tvJobStats.text = if (pctFloat >= 0.2f) "$errText · progress saved" else errText
                 showActions(b, pause = false, resume = false, cancel = false, retry = true, watch = false, dismiss = true)
             }
 

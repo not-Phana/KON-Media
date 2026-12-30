@@ -8,6 +8,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
@@ -15,29 +16,37 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
 import java.util.UUID
 
 class DownloadService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val activeWorkers = java.util.concurrent.atomic.AtomicInteger(0)
-    private val maxConcurrentWorkers = 2
     private lateinit var notificationManager: NotificationManager
 
     private val runningJobIds: MutableSet<String> = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap())
     private var connectivityManager: android.net.ConnectivityManager? = null
     private var networkCallback: android.net.ConnectivityManager.NetworkCallback? = null
 
+    private fun currentMaxWorkers(): Int {
+        val appCtx = applicationContext
+        return if (MediaRepository.isOnWifi(appCtx) && !AppPrefs(appCtx).dataSaver) 3 else 2
+    }
+
     override fun onCreate() {
         super.onCreate()
+        appContextRef = applicationContext
+        restoreIfNeeded(applicationContext)
         notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         ensureNotificationChannel()
         registerWifiWatcher()
@@ -45,10 +54,21 @@ class DownloadService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // Persist current queue state so paused/waiting downloads are never lost when swiping away from Recents.
+        persistJobs(applicationContext, _jobs.value, force = true)
+        super.onTaskRemoved(rootIntent)
+    }
+
     private fun registerWifiWatcher() {
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager ?: return
         connectivityManager = cm
         val callback = object : android.net.ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: android.net.Network) {
+                if (enforceWifiOnlyIfNeeded()) return
+                autoResumeWifiPausedIfReady()
+            }
+
             override fun onLost(network: android.net.Network) {
                 enforceWifiOnlyIfNeeded()
             }
@@ -57,7 +77,8 @@ class DownloadService : Service() {
                 network: android.net.Network,
                 networkCapabilities: android.net.NetworkCapabilities
             ) {
-                enforceWifiOnlyIfNeeded()
+                if (enforceWifiOnlyIfNeeded()) return
+                autoResumeWifiPausedIfReady()
             }
 
             override fun onUnavailable() {
@@ -83,9 +104,37 @@ class DownloadService : Service() {
         return true
     }
 
+    private fun autoResumeWifiPausedIfReady() {
+        val appCtx = applicationContext
+        if (!MediaRepository.isOnWifi(appCtx)) return
+        val resumedIds = ArrayList<String>()
+        val updatedList = _jobs.updateAndGet { list ->
+            list.map { existing ->
+                if (existing.status == DownloadStatus.PAUSED &&
+                    existing.speedText == MediaRepository.WIFI_WAIT_LABEL
+                ) {
+                    resumedIds.add(existing.id)
+                    existing.copy(
+                        status = DownloadStatus.QUEUED,
+                        speedText = if (existing.progress >= 0.2f) "Resuming…" else "",
+                        etaText = "",
+                        error = null
+                    )
+                } else {
+                    existing
+                }
+            }
+        }
+        if (resumedIds.isNotEmpty()) {
+            persistJobs(appCtx, updatedList, force = true)
+            resumedIds.forEach { cancelStatusNotification(it) }
+            startQueueWorkersIfNeeded()
+        }
+    }
+
     private fun pauseAllForWifi() {
         val affected = ArrayList<DownloadJob>()
-        _jobs.update { list ->
+        val updatedList = _jobs.updateAndGet { list ->
             list.map { existing ->
                 if (existing.status in PAUSABLE_STATUSES) {
                     val paused = existing.copy(
@@ -101,13 +150,19 @@ class DownloadService : Service() {
                 }
             }
         }
-        affected.forEach { paused ->
-            MediaRepository.pauseForWifi(paused.id)
-            showPausedNotification(paused)
+        if (affected.isNotEmpty()) {
+            persistJobs(applicationContext, updatedList, force = true)
+            affected.forEach { paused ->
+                MediaRepository.pauseForWifi(paused.id)
+                showPausedNotification(paused)
+            }
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        appContextRef = applicationContext
+        restoreIfNeeded(applicationContext)
+
         when (intent?.action) {
             ACTION_PAUSE -> {
                 val jobId = intent.getStringExtra(EXTRA_JOB_ID)
@@ -135,7 +190,9 @@ class DownloadService : Service() {
             }
         }
 
-        enforceWifiOnlyIfNeeded()
+        if (!enforceWifiOnlyIfNeeded()) {
+            autoResumeWifiPausedIfReady()
+        }
 
         val activeJob = _jobs.value.firstOrNull {
             it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.MERGING
@@ -154,6 +211,7 @@ class DownloadService : Service() {
     }
 
     override fun onDestroy() {
+        persistJobs(applicationContext, _jobs.value, force = true)
         unregisterWifiWatcher()
         serviceScope.cancel()
         super.onDestroy()
@@ -162,7 +220,7 @@ class DownloadService : Service() {
     private fun claimNextQueuedJob(): DownloadJob? {
         if (enforceWifiOnlyIfNeeded()) return null
         var claimed: DownloadJob? = null
-        _jobs.update { list ->
+        val updatedList = _jobs.updateAndGet { list ->
             val idx = list.indexOfFirst { it.status == DownloadStatus.QUEUED && it.id !in runningJobIds }
             if (idx == -1) {
                 list
@@ -173,18 +231,22 @@ class DownloadService : Service() {
                 list.toMutableList().apply { set(idx, started) }
             }
         }
-        claimed?.let { cancelStatusNotification(it.id) }
+        claimed?.let {
+            persistJobs(applicationContext, updatedList, force = true)
+            cancelStatusNotification(it.id)
+        }
         return claimed
     }
 
     private fun startQueueWorkersIfNeeded() {
         if (enforceWifiOnlyIfNeeded()) return
+        val maxWorkers = currentMaxWorkers()
         while (
-            activeWorkers.get() < maxConcurrentWorkers &&
+            activeWorkers.get() < maxWorkers &&
             _jobs.value.any { it.status == DownloadStatus.QUEUED && it.id !in runningJobIds }
         ) {
             val workerNum = activeWorkers.incrementAndGet()
-            if (workerNum > maxConcurrentWorkers) {
+            if (workerNum > maxWorkers) {
                 activeWorkers.decrementAndGet()
                 return
             }
@@ -212,14 +274,16 @@ class DownloadService : Service() {
                                 }
                             }
 
-                            updateJob(finalState)
+                            updateJob(finalState, forcePersist = true)
                             when (finalState.status) {
                                 DownloadStatus.COMPLETED -> showCompletionNotification(finalState, success = true)
                                 DownloadStatus.FAILED -> showCompletionNotification(finalState, success = false)
                                 DownloadStatus.PAUSED -> {
-                                    val stillPaused = _jobs.value.any { it.id == finalState.id && it.status == DownloadStatus.PAUSED }
-                                    if (stillPaused) {
-                                        showPausedNotification(finalState)
+                                    val pausedNow = _jobs.value.firstOrNull {
+                                        it.id == finalState.id && it.status == DownloadStatus.PAUSED
+                                    }
+                                    if (pausedNow != null) {
+                                        showPausedNotification(pausedNow)
                                     }
                                 }
                                 else -> Unit
@@ -247,7 +311,7 @@ class DownloadService : Service() {
     }
 
     private fun handlePause(jobId: String) {
-        _jobs.update { list ->
+        val updatedList = _jobs.updateAndGet { list ->
             list.map { existing ->
                 if (existing.id == jobId && existing.status in PAUSABLE_STATUSES) {
                     existing.copy(
@@ -261,13 +325,14 @@ class DownloadService : Service() {
                 }
             }
         }
+        persistJobs(applicationContext, updatedList, force = true)
         MediaRepository.pause(jobId)
     }
 
     private fun handleResume(jobId: String) {
         if (AppPrefs(applicationContext).wifiOnly && !MediaRepository.isOnWifi(applicationContext)) {
             var blockedJob: DownloadJob? = null
-            _jobs.update { list ->
+            val updatedList = _jobs.updateAndGet { list ->
                 list.map { existing ->
                     if (existing.id == jobId && existing.status == DownloadStatus.PAUSED) {
                         val updated = existing.copy(
@@ -282,15 +347,16 @@ class DownloadService : Service() {
                     }
                 }
             }
+            persistJobs(applicationContext, updatedList, force = true)
             blockedJob?.let { showPausedNotification(it) }
             return
         }
-        _jobs.update { list ->
+        val updatedList = _jobs.updateAndGet { list ->
             list.map { existing ->
                 if (existing.id == jobId && existing.status == DownloadStatus.PAUSED) {
                     existing.copy(
                         status = DownloadStatus.QUEUED,
-                        speedText = "Resuming…",
+                        speedText = if (existing.progress >= 0.2f) "Resuming…" else "",
                         etaText = "",
                         error = null
                     )
@@ -299,11 +365,12 @@ class DownloadService : Service() {
                 }
             }
         }
+        persistJobs(applicationContext, updatedList, force = true)
         cancelStatusNotification(jobId)
     }
 
     private fun handleCancel(jobId: String) {
-        _jobs.update { list ->
+        val updatedList = _jobs.updateAndGet { list ->
             list.map { existing ->
                 if (existing.id == jobId && (existing.status in ACTIVE_STATUSES || existing.status == DownloadStatus.PAUSED)) {
                     existing.copy(
@@ -317,6 +384,7 @@ class DownloadService : Service() {
                 }
             }
         }
+        persistJobs(applicationContext, updatedList, force = true)
         cancelStatusNotification(jobId)
         MediaRepository.cancel(jobId)
         MediaRepository.discardTemp(applicationContext, jobId)
@@ -447,9 +515,9 @@ class DownloadService : Service() {
         val pct = job.progress.toInt().coerceIn(0, 99)
         val waitingForWifi = job.speedText == MediaRepository.WIFI_WAIT_LABEL
         val pausedText = when {
-            waitingForWifi && pct > 0 -> "${MediaRepository.WIFI_WAIT_LABEL} · $pct%"
+            waitingForWifi && pct > 0 -> "${MediaRepository.WIFI_WAIT_LABEL} · $pct% saved"
             waitingForWifi -> MediaRepository.WIFI_WAIT_LABEL
-            pct > 0 -> "Paused · $pct%"
+            pct > 0 -> "Paused · $pct% saved"
             else -> "Paused"
         }
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
@@ -502,6 +570,7 @@ class DownloadService : Service() {
 
     companion object {
         const val CHANNEL_ID = "kon_downloads"
+        private const val STORE_FILENAME = "download_jobs.json"
         private const val NOTIFICATION_ID_PROGRESS = 4201
         private const val ACTION_START = "com.konmedia.app.action.START_DOWNLOAD"
         private const val ACTION_PAUSE = "com.konmedia.app.action.PAUSE_DOWNLOAD"
@@ -509,6 +578,7 @@ class DownloadService : Service() {
         private const val ACTION_CANCEL = "com.konmedia.app.action.CANCEL_DOWNLOAD"
         private const val ACTION_ENFORCE_WIFI = "com.konmedia.app.action.ENFORCE_WIFI"
         private const val EXTRA_JOB_ID = "extra_job_id"
+        private const val PERSIST_THROTTLE_MS = 1_500L
 
         private val PAUSABLE_STATUSES = setOf(
             DownloadStatus.QUEUED,
@@ -521,14 +591,144 @@ class DownloadService : Service() {
             DownloadStatus.MERGING
         )
 
+        private val storeLock = Any()
+
+        @Volatile
+        private var storeLoaded = false
+
+        @Volatile
+        private var lastPersistMs = 0L
+
+        @Volatile
+        private var appContextRef: Context? = null
+
         private val _jobs = MutableStateFlow<List<DownloadJob>>(emptyList())
         val jobs: StateFlow<List<DownloadJob>> = _jobs.asStateFlow()
 
+        fun restoreIfNeeded(context: Context) {
+            val appCtx = context.applicationContext
+            appContextRef = appCtx
+            if (storeLoaded) return
+            synchronized(storeLock) {
+                if (storeLoaded) return
+                storeLoaded = true
+                val loaded = readJobsFromDisk(appCtx)
+                if (loaded.isNotEmpty() && _jobs.value.isEmpty()) {
+                    _jobs.value = loaded
+                }
+            }
+        }
+
+        private fun readJobsFromDisk(appCtx: Context): List<DownloadJob> {
+            return runCatching {
+                val file = File(appCtx.filesDir, STORE_FILENAME)
+                if (!file.exists()) return emptyList()
+                val arr = JSONArray(file.readText(Charsets.UTF_8))
+                val wifiBlocked = AppPrefs(appCtx).wifiOnly && !MediaRepository.isOnWifi(appCtx)
+                val out = ArrayList<DownloadJob>(arr.length())
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val id = o.optString("id").takeIf { it.isNotBlank() } ?: continue
+                    val url = o.optString("url").takeIf { it.isNotBlank() } ?: continue
+                    val title = o.optString("title", "Media")
+                    val fmtObj = o.optJSONObject("format") ?: continue
+                    val format = FormatOption(
+                        id = fmtObj.optString("id", "720"),
+                        label = fmtObj.optString("label", "720p MP4"),
+                        ext = fmtObj.optString("ext", "mp4"),
+                        isAudio = fmtObj.optBoolean("isAudio", false),
+                        formatSelector = fmtObj.optString("formatSelector", "best[ext=mp4]/best"),
+                        height = fmtObj.optInt("height", 0),
+                        filesizeBytes = fmtObj.optLong("filesizeBytes", 0L)
+                    )
+                    val rawStatus = runCatching {
+                        DownloadStatus.valueOf(o.optString("status", DownloadStatus.PAUSED.name))
+                    }.getOrDefault(DownloadStatus.PAUSED)
+                    val progress = o.optDouble("progress", 0.0).toFloat().coerceIn(0f, 100f)
+                    val savedSpeed = o.optString("speedText", "")
+                    val outputUri = o.optString("outputUri").takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
+                    val outputName = o.optString("outputName").takeIf { it.isNotBlank() }
+                    val error = o.optString("error").takeIf { it.isNotBlank() }
+                    val thumb = o.optString("thumbnailUrl").takeIf { it.isNotBlank() }
+
+                    // Any job that was actively running when the app/OS closed resumes as PAUSED with exact progress preserved!
+                    val restoredStatus = if (rawStatus in ACTIVE_STATUSES) DownloadStatus.PAUSED else rawStatus
+                    val restoredSpeed = when {
+                        restoredStatus == DownloadStatus.PAUSED && (wifiBlocked || savedSpeed == MediaRepository.WIFI_WAIT_LABEL) ->
+                            MediaRepository.WIFI_WAIT_LABEL
+                        restoredStatus == DownloadStatus.PAUSED -> ""
+                        else -> ""
+                    }
+                    out.add(
+                        DownloadJob(
+                            id = id,
+                            url = url,
+                            title = title,
+                            format = format,
+                            thumbnailUrl = thumb,
+                            status = restoredStatus,
+                            progress = progress,
+                            speedText = restoredSpeed,
+                            etaText = "",
+                            outputUri = outputUri,
+                            outputName = outputName,
+                            error = error
+                        )
+                    )
+                }
+                out
+            }.getOrDefault(emptyList())
+        }
+
+        private fun persistJobs(context: Context?, list: List<DownloadJob>, force: Boolean) {
+            val appCtx = context?.applicationContext ?: appContextRef ?: return
+            val now = System.currentTimeMillis()
+            if (!force && now - lastPersistMs < PERSIST_THROTTLE_MS) return
+            synchronized(storeLock) {
+                if (!force && now - lastPersistMs < PERSIST_THROTTLE_MS) return
+                lastPersistMs = now
+                runCatching {
+                    val arr = JSONArray()
+                    list.take(80).forEach { job ->
+                        val fmt = JSONObject()
+                            .put("id", job.format.id)
+                            .put("label", job.format.label)
+                            .put("ext", job.format.ext)
+                            .put("isAudio", job.format.isAudio)
+                            .put("formatSelector", job.format.formatSelector)
+                            .put("height", job.format.height)
+                            .put("filesizeBytes", job.format.filesizeBytes)
+                        val o = JSONObject()
+                            .put("id", job.id)
+                            .put("url", job.url)
+                            .put("title", job.title)
+                            .put("format", fmt)
+                            .put("thumbnailUrl", job.thumbnailUrl.orEmpty())
+                            .put("status", job.status.name)
+                            .put("progress", job.progress.toDouble())
+                            .put("speedText", if (job.speedText == MediaRepository.WIFI_WAIT_LABEL) job.speedText else "")
+                            .put("outputUri", job.outputUri?.toString().orEmpty())
+                            .put("outputName", job.outputName.orEmpty())
+                            .put("error", job.error.orEmpty())
+                        arr.put(o)
+                    }
+                    val target = File(appCtx.filesDir, STORE_FILENAME)
+                    val tmp = File(appCtx.filesDir, "$STORE_FILENAME.tmp")
+                    tmp.writeText(arr.toString(), Charsets.UTF_8)
+                    if (!tmp.renameTo(target)) {
+                        target.writeText(arr.toString(), Charsets.UTF_8)
+                        tmp.delete()
+                    }
+                }
+            }
+        }
+
         fun enforceWifiPolicy(context: Context) {
             val appCtx = context.applicationContext
+            restoreIfNeeded(appCtx)
             if (!AppPrefs(appCtx).wifiOnly || MediaRepository.isOnWifi(appCtx)) return
             val affected = ArrayList<DownloadJob>()
-            _jobs.update { list ->
+            val updatedList = _jobs.updateAndGet { list ->
                 list.map { existing ->
                     if (existing.status in PAUSABLE_STATUSES) {
                         val paused = existing.copy(
@@ -545,6 +745,7 @@ class DownloadService : Service() {
                 }
             }
             if (affected.isNotEmpty()) {
+                persistJobs(appCtx, updatedList, force = true)
                 affected.forEach { MediaRepository.pauseForWifi(it.id) }
                 val intent = Intent(appCtx, DownloadService::class.java).apply {
                     action = ACTION_ENFORCE_WIFI
@@ -561,6 +762,7 @@ class DownloadService : Service() {
             thumbnailUrl: String?
         ) {
             val appCtx = context.applicationContext
+            restoreIfNeeded(appCtx)
             val blockedByWifi = AppPrefs(appCtx).wifiOnly && !MediaRepository.isOnWifi(appCtx)
             val job = DownloadJob(
                 id = UUID.randomUUID().toString().replace("-", "").take(12),
@@ -571,15 +773,18 @@ class DownloadService : Service() {
                 status = if (blockedByWifi) DownloadStatus.PAUSED else DownloadStatus.QUEUED,
                 speedText = if (blockedByWifi) MediaRepository.WIFI_WAIT_LABEL else ""
             )
-            _jobs.update { current -> listOf(job) + current }
+            val updatedList = _jobs.updateAndGet { current -> listOf(job) + current }
+            persistJobs(appCtx, updatedList, force = true)
             if (!blockedByWifi) {
                 startService(appCtx)
             }
         }
 
         fun pause(context: Context, jobId: String) {
+            val appCtx = context.applicationContext
+            restoreIfNeeded(appCtx)
             var didPause = false
-            _jobs.update { list ->
+            val updatedList = _jobs.updateAndGet { list ->
                 list.map { existing ->
                     if (existing.id == jobId && existing.status in PAUSABLE_STATUSES) {
                         didPause = true
@@ -595,29 +800,31 @@ class DownloadService : Service() {
                 }
             }
             if (!didPause) return
+            persistJobs(appCtx, updatedList, force = true)
             MediaRepository.pause(jobId)
 
-            val intent = Intent(context.applicationContext, DownloadService::class.java).apply {
+            val intent = Intent(appCtx, DownloadService::class.java).apply {
                 action = ACTION_PAUSE
                 putExtra(EXTRA_JOB_ID, jobId)
             }
-            runCatching { context.applicationContext.startService(intent) }
+            runCatching { appCtx.startService(intent) }
         }
 
         fun resume(context: Context, jobId: String) {
             val appCtx = context.applicationContext
+            restoreIfNeeded(appCtx)
             if (AppPrefs(appCtx).wifiOnly && !MediaRepository.isOnWifi(appCtx)) {
                 enforceWifiPolicy(appCtx)
                 return
             }
             var shouldStart = false
-            _jobs.update { list ->
+            val updatedList = _jobs.updateAndGet { list ->
                 list.map { existing ->
                     if (existing.id == jobId && existing.status == DownloadStatus.PAUSED) {
                         shouldStart = true
                         existing.copy(
                             status = DownloadStatus.QUEUED,
-                            speedText = "Resuming…",
+                            speedText = if (existing.progress >= 0.2f) "Resuming…" else "",
                             etaText = "",
                             error = null
                         )
@@ -627,12 +834,15 @@ class DownloadService : Service() {
                 }
             }
             if (shouldStart) {
+                persistJobs(appCtx, updatedList, force = true)
                 startService(appCtx)
             }
         }
 
         fun cancel(context: Context, jobId: String) {
-            _jobs.update { list ->
+            val appCtx = context.applicationContext
+            restoreIfNeeded(appCtx)
+            val updatedList = _jobs.updateAndGet { list ->
                 list.map { existing ->
                     if (existing.id == jobId &&
                         (existing.status in ACTIVE_STATUSES || existing.status == DownloadStatus.PAUSED)
@@ -648,33 +858,38 @@ class DownloadService : Service() {
                     }
                 }
             }
+            persistJobs(appCtx, updatedList, force = true)
             MediaRepository.cancel(jobId)
-            MediaRepository.discardTemp(context.applicationContext, jobId)
+            MediaRepository.discardTemp(appCtx, jobId)
 
-            val intent = Intent(context.applicationContext, DownloadService::class.java).apply {
+            val intent = Intent(appCtx, DownloadService::class.java).apply {
                 action = ACTION_CANCEL
                 putExtra(EXTRA_JOB_ID, jobId)
             }
-            runCatching { context.applicationContext.startService(intent) }
+            runCatching { appCtx.startService(intent) }
         }
 
         fun retry(context: Context, jobId: String) {
             val appCtx = context.applicationContext
+            restoreIfNeeded(appCtx)
             if (AppPrefs(appCtx).wifiOnly && !MediaRepository.isOnWifi(appCtx)) {
                 enforceWifiPolicy(appCtx)
                 return
             }
             var shouldStart = false
-            _jobs.update { list ->
+            val updatedList = _jobs.updateAndGet { list ->
                 list.map { existing ->
                     if (existing.id == jobId &&
                         (existing.status == DownloadStatus.FAILED || existing.status == DownloadStatus.CANCELLED)
                     ) {
                         shouldStart = true
+                        val canResume = existing.status == DownloadStatus.FAILED &&
+                            existing.progress > 0f &&
+                            MediaRepository.hasResumableTemp(appCtx, jobId)
                         existing.copy(
                             status = DownloadStatus.QUEUED,
-                            progress = 0f,
-                            speedText = "",
+                            progress = if (canResume) existing.progress else 0f,
+                            speedText = if (canResume) "Resuming…" else "",
                             etaText = "",
                             outputUri = null,
                             outputName = null,
@@ -686,24 +901,46 @@ class DownloadService : Service() {
                 }
             }
             if (shouldStart) {
+                persistJobs(appCtx, updatedList, force = true)
                 startService(appCtx)
             }
         }
 
-        fun dismiss(jobId: String) {
-            _jobs.update { list ->
-                list.filterNot { it.id == jobId && it.status !in ACTIVE_STATUSES && it.status != DownloadStatus.PAUSED }
+        fun dismiss(context: Context, jobId: String) {
+            val appCtx = context.applicationContext
+            restoreIfNeeded(appCtx)
+            var removed = false
+            val updatedList = _jobs.updateAndGet { list ->
+                list.filterNot {
+                    val drop = it.id == jobId && it.status !in ACTIVE_STATUSES && it.status != DownloadStatus.PAUSED
+                    if (drop) removed = true
+                    drop
+                }
+            }
+            if (removed) {
+                MediaRepository.discardTemp(appCtx, jobId)
+                persistJobs(appCtx, updatedList, force = true)
             }
         }
 
-        fun clearFinished() {
-            _jobs.update { list ->
-                list.filter { it.status in ACTIVE_STATUSES || it.status == DownloadStatus.PAUSED }
+        fun clearFinished(context: Context) {
+            val appCtx = context.applicationContext
+            restoreIfNeeded(appCtx)
+            val removedIds = ArrayList<String>()
+            val updatedList = _jobs.updateAndGet { list ->
+                list.filter {
+                    val keep = it.status in ACTIVE_STATUSES || it.status == DownloadStatus.PAUSED
+                    if (!keep) removedIds.add(it.id)
+                    keep
+                }
             }
+            removedIds.forEach { MediaRepository.discardTemp(appCtx, it) }
+            persistJobs(appCtx, updatedList, force = true)
         }
 
-        private fun updateJob(updated: DownloadJob) {
-            _jobs.update { list ->
+        private fun updateJob(updated: DownloadJob, forcePersist: Boolean = false) {
+            var statusChanged = false
+            val updatedList = _jobs.updateAndGet { list ->
                 list.map { existing ->
                     if (existing.id == updated.id) {
                         when {
@@ -711,13 +948,17 @@ class DownloadService : Service() {
                                 updated.status in ACTIVE_STATUSES -> existing
                             existing.status == DownloadStatus.QUEUED &&
                                 updated.status == DownloadStatus.PAUSED -> existing
-                            else -> updated
+                            else -> {
+                                if (existing.status != updated.status) statusChanged = true
+                                updated
+                            }
                         }
                     } else {
                         existing
                     }
                 }
             }
+            persistJobs(appContextRef, updatedList, force = forcePersist || statusChanged)
         }
 
         private fun startService(context: Context) {

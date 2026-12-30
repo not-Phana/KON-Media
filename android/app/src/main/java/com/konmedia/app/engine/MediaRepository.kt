@@ -46,9 +46,9 @@ object MediaRepository {
     private const val BEST_MP4_SELECTOR =
         "bestvideo[vcodec^=avc1]+bestaudio[acodec^=mp4a]/bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best[ext=mp4]/best"
 
-    private const val PARALLEL_HTTP_PARTS = 6
-    private const val PARALLEL_HTTP_MIN_BYTES = 2L * 1024L * 1024L
-    private const val STREAM_BUFFER_BYTES = 256 * 1024
+    private const val PARALLEL_HTTP_PARTS = 10
+    private const val PARALLEL_HTTP_MIN_BYTES = 1L * 1024L * 1024L
+    private const val STREAM_BUFFER_BYTES = 512 * 1024
 
     private val DIRECT_DOWNLOAD_EXTS = setOf(
         "mp4", "webm", "mkv", "mov", "mp3", "m4a", "wav", "ogg", "flac", "aac"
@@ -512,8 +512,9 @@ object MediaRepository {
         cancelledJobs.remove(job.id)
         pausedJobs.remove(job.id)
         wifiBlockedJobs.remove(job.id)
-        val tmpDir = File(appCtx.cacheDir, "kon_tmp/${job.id}")
+        val tmpDir = resolveJobTempDir(appCtx, job.id)
         var latestProgress = job.progress.coerceIn(0f, 99f)
+        var finalStatus: DownloadStatus? = null
         fun pausedState(): DownloadJob = job.copy(
             status = DownloadStatus.PAUSED,
             progress = latestProgress,
@@ -532,7 +533,7 @@ object MediaRepository {
             }
         }
         try {
-            val isResume = job.progress > 0f && tmpDir.exists()
+            val isResume = job.progress > 0f && hasResumableTemp(appCtx, job.id)
             if (!isResume && tmpDir.exists()) {
                 tmpDir.deleteRecursively()
             }
@@ -701,12 +702,14 @@ object MediaRepository {
                 outputName = displayName,
                 error = null
             )
+            finalStatus = DownloadStatus.COMPLETED
             emitProgress(completed)
             completed
         } catch (ce: CancellationException) {
             when {
                 isPaused(job.id) -> {
                     val state = pausedState()
+                    finalStatus = state.status
                     emitProgress(state)
                     state
                 }
@@ -717,6 +720,7 @@ object MediaRepository {
                         etaText = "",
                         error = null
                     )
+                    finalStatus = cancelledState.status
                     emitProgress(cancelledState)
                     cancelledState
                 }
@@ -733,21 +737,24 @@ object MediaRepository {
                 )
                 else -> job.copy(
                     status = DownloadStatus.FAILED,
+                    progress = latestProgress,
                     speedText = "",
                     etaText = "",
                     error = friendlyError(t)
                 )
             }
+            finalStatus = state.status
             emitProgress(state)
             state
         } finally {
-            val keepTemp = isPaused(job.id)
+            // Preserve partial downloads on PAUSED, FAILED, or unexpected interruption so Resume/Retry picks up right where it stopped.
+            val shouldDeleteTemp = (finalStatus == DownloadStatus.COMPLETED || finalStatus == DownloadStatus.CANCELLED) && !isPaused(job.id)
             activeProcessIds.remove(job.id)
             activeHttpConnections.remove(job.id)?.forEach { runCatching { it.disconnect() } }
             cancelledJobs.remove(job.id)
             pausedJobs.remove(job.id)
             wifiBlockedJobs.remove(job.id)
-            if (!keepTemp) {
+            if (shouldDeleteTemp) {
                 runCatching { tmpDir.deleteRecursively() }
             }
         }
@@ -781,10 +788,34 @@ object MediaRepository {
         activeHttpConnections.remove(jobId)?.forEach { runCatching { it.disconnect() } }
     }
 
+    private fun resolveJobTempDir(context: Context, jobId: String): File {
+        val appCtx = context.applicationContext
+        val persistent = File(appCtx.filesDir, "kon_tmp/$jobId")
+        if (persistent.exists()) return persistent
+        val legacy = File(appCtx.cacheDir, "kon_tmp/$jobId")
+        if (legacy.exists()) {
+            // Migrate any pre-v1.21 paused partial file into persistent filesDir so cache pruning never wipes it.
+            persistent.parentFile?.mkdirs()
+            if (legacy.renameTo(persistent)) return persistent
+            return legacy
+        }
+        return persistent
+    }
+
+    fun hasResumableTemp(context: Context, jobId: String): Boolean {
+        return runCatching {
+            val dir = resolveJobTempDir(context, jobId)
+            dir.exists() && dir.listFiles()?.any { it.isFile && it.length() > 0L } == true
+        }.getOrDefault(false)
+    }
+
     fun discardTemp(context: Context, jobId: String) {
         runCatching {
-            val tmpDir = File(context.applicationContext.cacheDir, "kon_tmp/$jobId")
-            if (tmpDir.exists()) tmpDir.deleteRecursively()
+            val appCtx = context.applicationContext
+            val persistent = File(appCtx.filesDir, "kon_tmp/$jobId")
+            if (persistent.exists()) persistent.deleteRecursively()
+            val legacy = File(appCtx.cacheDir, "kon_tmp/$jobId")
+            if (legacy.exists()) legacy.deleteRecursively()
         }
     }
 
@@ -939,7 +970,12 @@ object MediaRepository {
                         )
                     }
                     if (checkWifiBlocked(context, job.id) || isStopped(job.id)) return null
-                    if (!isPaused(job.id)) {
+                    val needCleanPart = "requested format" in errLower ||
+                        "no video formats" in errLower ||
+                        "416" in errLower ||
+                        "range not satisfiable" in errLower ||
+                        "downloaded file is empty" in errLower
+                    if (!isPaused(job.id) && needCleanPart) {
                         tmpDir.listFiles()?.forEach { runCatching { it.deleteRecursively() } }
                     }
                 }
@@ -1013,6 +1049,7 @@ object MediaRepository {
             job.format.formatSelector
         }
 
+        val fastWifi = isOnWifi(context) && !AppPrefs(context).dataSaver && attempt == 0
         val request = YoutubeDLRequest(job.url).apply {
             addOption("-o", File(tmpDir, "%(title).100B [%(id)s].%(ext)s").absolutePath)
             addOption("-f", formatSelector)
@@ -1022,14 +1059,29 @@ object MediaRepository {
             addOption("--no-playlist")
             addOption("--no-mtime")
             addOption("--no-check-formats")
+            addOption("--no-write-info-json")
+            addOption("--no-write-thumbnail")
+            addOption("--no-write-description")
+            addOption("--no-write-comments")
             addOption("--newline")
             addOption("--progress")
-            // Keep retries tight so a dead route fails fast and flips to fallback instead of hanging forever
-            addOption("--concurrent-fragments", "4")
-            addOption("--socket-timeout", "8")
-            addOption("--retries", "1")
-            addOption("--fragment-retries", "1")
-            addOption("--extractor-retries", "1")
+            if (fastWifi) {
+                // Parallel DASH/HLS fragments + 10 MB chunked range requests bypass single-stream throttling on Wi-Fi
+                addOption("--concurrent-fragments", "12")
+                addOption("--http-chunk-size", "10M")
+                addOption("--buffer-size", "1M")
+                addOption("--socket-timeout", "15")
+                addOption("--retries", "4")
+                addOption("--fragment-retries", "4")
+                addOption("--extractor-retries", "3")
+            } else {
+                addOption("--concurrent-fragments", "4")
+                addOption("--buffer-size", "256K")
+                addOption("--socket-timeout", "12")
+                addOption("--retries", "3")
+                addOption("--fragment-retries", "3")
+                addOption("--extractor-retries", "2")
+            }
             if (enableRemoteEjs) {
                 addOption("--remote-components", "ejs:github")
             }
