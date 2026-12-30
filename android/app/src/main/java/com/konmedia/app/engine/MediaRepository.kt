@@ -732,6 +732,7 @@ object MediaRepository {
                 error = null
             )
             finalStatus = DownloadStatus.COMPLETED
+            clearLastError(appCtx)
             emitProgress(completed)
             completed
         } catch (ce: CancellationException) {
@@ -764,13 +765,24 @@ object MediaRepository {
                     etaText = "",
                     error = null
                 )
-                else -> job.copy(
-                    status = DownloadStatus.FAILED,
-                    progress = latestProgress,
-                    speedText = "",
-                    etaText = "",
-                    error = friendlyError(t)
-                )
+                else -> {
+                    val engVer = KonMediaApp.getEngineVersion(appCtx) ?: "unknown"
+                    val detail = buildString {
+                        append("[yt-dlp ").append(engVer)
+                        append(" | ffmpeg=").append(KonMediaApp.isFfmpegReady())
+                        append("] ").append(t.javaClass.simpleName)
+                        val m = t.message?.trim().orEmpty()
+                        if (m.isNotEmpty()) append(": ").append(m)
+                    }
+                    saveLastError(appCtx, detail)
+                    job.copy(
+                        status = DownloadStatus.FAILED,
+                        progress = latestProgress,
+                        speedText = "",
+                        etaText = "",
+                        error = friendlyError(t)
+                    )
+                }
             }
             finalStatus = state.status
             emitProgress(state)
@@ -883,6 +895,30 @@ object MediaRepository {
         return false
     }
 
+    private const val LAST_ERROR_FILE = "last_download_error.txt"
+
+    fun saveLastError(context: Context, detail: String) {
+        runCatching {
+            val cleaned = detail.trim().take(600)
+            if (cleaned.isNotEmpty()) {
+                File(context.applicationContext.filesDir, LAST_ERROR_FILE).writeText(cleaned, Charsets.UTF_8)
+            }
+        }
+    }
+
+    fun clearLastError(context: Context) {
+        runCatching {
+            File(context.applicationContext.filesDir, LAST_ERROR_FILE).delete()
+        }
+    }
+
+    fun readLastError(context: Context): String? {
+        return runCatching {
+            val f = File(context.applicationContext.filesDir, LAST_ERROR_FILE)
+            if (f.exists()) f.readText(Charsets.UTF_8).trim().takeIf { it.isNotEmpty() } else null
+        }.getOrNull()
+    }
+
     fun friendlyError(t: Throwable): String {
         if (t is YoutubeDL.CanceledException || t is CancellationException) return "Cancelled"
 
@@ -898,8 +934,12 @@ object MediaRepository {
                 "Secure connection failed"
             "enospc" in lower || "no space left" in lower ->
                 "Storage full"
-            "engine not ready" in lower || "not initialized" in lower ->
-                "Engine not ready"
+            "process id already exists" in lower ->
+                "Busy — tap Retry"
+            "engine not ready" in lower || "not initialized" in lower -> {
+                val detail = msg.substringAfter("Engine not ready:", "").trim()
+                if (detail.isNotEmpty()) "Engine: ${detail.take(64)}" else "Engine not ready"
+            }
             "unsupported url" in lower || "invalid link" in lower ->
                 "Unsupported link"
             "private video" in lower || "video unavailable" in lower || "removed" in lower || "deleted" in lower ->
@@ -922,23 +962,31 @@ object MediaRepository {
                 "Processing failed"
             "stream unavailable" in lower ->
                 "Stream unavailable"
+            "quickjs" in lower || "jsc" in lower ->
+                "JS solver failed — retry"
+            "permission denied" in lower ->
+                "Permission denied"
+            "no such file" in lower ->
+                "File missing — retry"
             else -> {
-                val firstLine = msg.lineSequence()
-                    .map { it.trim() }
-                    .firstOrNull {
-                        it.isNotEmpty() &&
-                            !it.startsWith("Traceback") &&
-                            !it.startsWith("File \"") &&
-                            !it.startsWith("at ") &&
-                            "bot" !in it.lowercase(Locale.US)
-                    }
-                val clean = firstLine
+                val lines = msg.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+                val meaningful = lines.lastOrNull {
+                    it.startsWith("ERROR:", ignoreCase = true) ||
+                        it.contains("Error:", ignoreCase = true) ||
+                        it.contains("Errno", ignoreCase = true)
+                } ?: lines.firstOrNull {
+                    !it.startsWith("Traceback") && !it.startsWith("File \"") && !it.startsWith("at ")
+                }
+                val clean = meaningful
                     ?.replace(Regex("""^ERROR:\s*(?:\[[^]]+]\s*[^:]*:\s*)?""", RegexOption.IGNORE_CASE), "")
+                    ?.replace(Regex("""https?://\S+"""), "")
+                    ?.replace(Regex("""\s+"""), " ")
                     ?.trim()
-                if (!clean.isNullOrEmpty() && clean.length <= 72 && !clean.contains("Exception")) {
-                    clean
+                if (!clean.isNullOrEmpty()) {
+                    clean.take(96)
                 } else {
-                    "Download failed — tap Retry"
+                    t.javaClass.simpleName.takeIf { it.isNotBlank() }?.let { "Failed ($it)" }
+                        ?: "Download failed — tap Retry"
                 }
             }
         }
@@ -968,6 +1016,7 @@ object MediaRepository {
         var lastError: Throwable? = null
         var needRemoteEjs = false
         var forceIpv4 = false
+        var disableJsRuntime = false
 
         KonMediaApp.beginEngineUse()
         try {
@@ -1045,6 +1094,7 @@ object MediaRepository {
                         useIpv4 = forceIpv4 || attempt >= 1,
                         useFallbackFormat = switchingFormat,
                         enableRemoteEjs = needRemoteEjs,
+                        disableJsRuntime = disableJsRuntime,
                         attempt = attempt,
                         isResume = isResume && attempt == 0,
                         onProgress = onProgress
@@ -1056,6 +1106,9 @@ object MediaRepository {
                     lastError = t
                     val lower = t.message.orEmpty().lowercase(Locale.US)
                     needRemoteEjs = "ejs" in lower || "challenge" in lower || "nsig" in lower || "signature" in lower
+                    if ("quickjs" in lower || "error running quickjs" in lower || "jsc" in lower) {
+                        disableJsRuntime = true
+                    }
                     if (isOnWifi(context) && ("timed out" in lower || "timeout" in lower || "no progress" in lower || "unreachable" in lower)) {
                         forceIpv4 = true
                     }
@@ -1070,6 +1123,8 @@ object MediaRepository {
                             "429" in lower ||
                             "503" in lower ||
                             "sabr" in lower ||
+                            "quickjs" in lower ||
+                            "jsc" in lower ||
                             "n challenge" in lower ||
                             "nsig" in lower ||
                             "ejs" in lower ||
@@ -1084,6 +1139,7 @@ object MediaRepository {
                             "not available" in lower ||
                             "sign in" in lower ||
                             "bot" in lower ||
+                            "process id already exists" in lower ||
                             "timed out" in lower ||
                             "timeout" in lower ||
                             "no progress" in lower ||
@@ -1095,7 +1151,7 @@ object MediaRepository {
                         )
                     if (!retryable) throw t
                     // Skip retrying identical default,ios_producer,-visionos client on unavailability/bot/missing-client errors.
-                    val jumpToBackupClient = attempt == 0 && (
+                    val jumpToBackupClient = attempt == 0 && !disableJsRuntime && (
                         "unavailable" in lower ||
                             "not available" in lower ||
                             "sign in" in lower ||
@@ -1120,15 +1176,17 @@ object MediaRepository {
         useIpv4: Boolean,
         useFallbackFormat: Boolean,
         enableRemoteEjs: Boolean,
+        disableJsRuntime: Boolean,
         attempt: Int,
         isResume: Boolean,
         onProgress: (DownloadJob) -> Unit
     ): File? = coroutineScope {
+        val ffmpegReady = KonMediaApp.isFfmpegReady()
         val formatSelector = when {
-            useFallbackFormat && job.format.isAudio ->
+            (useFallbackFormat || !ffmpegReady) && job.format.isAudio ->
                 "bestaudio[ext=m4a]/bestaudio/best"
-            useFallbackFormat ->
-                // Single-file progressive MP4 avoids dual-stream 403/SABR stalls on fallback
+            useFallbackFormat || !ffmpegReady ->
+                // Single-file progressive MP4 avoids dual-stream 403/SABR stalls and works without FFmpeg merge.
                 "best[ext=mp4]/best[vcodec!=none][acodec!=none]/best"
             else ->
                 job.format.formatSelector
@@ -1163,24 +1221,28 @@ object MediaRepository {
                 }
                 addOption("--extractor-args", clientArg)
             }
-            if (enableRemoteEjs) {
+            if (disableJsRuntime) {
+                addOption("--no-js-runtimes")
+            }
+            if (enableRemoteEjs && !disableJsRuntime) {
                 addOption("--remote-components", "ejs:github")
             }
             if (useIpv4) {
                 addOption("--force-ipv4")
             }
             if (job.format.isAudio) {
-                if (KonMediaApp.isFfmpegReady()) {
+                if (ffmpegReady) {
                     addOption("-x")
                     addOption("--audio-format", job.format.ext.lowercase(Locale.US))
                     addOption("--audio-quality", "0")
                 }
-            } else if (KonMediaApp.isFfmpegReady()) {
+            } else if (ffmpegReady) {
                 addOption("--merge-output-format", "mp4")
             }
         }
 
-        val procId = "${job.id}_a$attempt"
+        // Unique per-invocation ID prevents YoutubeDLException("Process ID already exists") on rapid Retry or fallback.
+        val procId = "${job.id}_a${attempt}_${System.nanoTime()}"
         activeProcessIds[job.id] = procId
 
         val initialPct = if (attempt == 0 || !useFallbackFormat) job.progress.coerceIn(0f, 99f) else 0f
@@ -1242,7 +1304,18 @@ object MediaRepository {
                 val text = line.orEmpty().trim()
                 val lower = text.lowercase(Locale.US)
 
-                val isErrorOrRetryLine = text.startsWith("ERROR:", ignoreCase = true) ||
+                val isDiagnosticLine = text.startsWith("ERROR:", ignoreCase = true) ||
+                    "syntaxerror" in lower ||
+                    "importerror" in lower ||
+                    "modulenotfounderror" in lower ||
+                    "oserror" in lower ||
+                    "permissionerror" in lower ||
+                    "filenotfounderror" in lower ||
+                    "errno " in lower ||
+                    "unrecognized arguments" in lower ||
+                    "error running quickjs" in lower ||
+                    "no such file" in lower
+                val isErrorOrRetryLine = isDiagnosticLine ||
                     "got error" in lower ||
                     "retrying fragment" in lower ||
                     "retrying (" in lower ||
@@ -1252,10 +1325,10 @@ object MediaRepository {
                     "timed out" in lower
 
                 if (isErrorOrRetryLine) {
-                    if (capturedErrors.size < 6) capturedErrors.add(text)
+                    if (capturedErrors.size < 10) capturedErrors.add(text)
                     val loops = errorLoopCount.incrementAndGet()
-                    // Abort retry loops immediately (3 error/retry lines with no progress between) so fallback runs right away.
-                    if (loops >= 3 && !isStopped(job.id)) {
+                    // Allow a single simultaneous hiccup across 4 concurrent fragment threads; abort genuine retry loops quickly.
+                    if (loops >= 6 && !isStopped(job.id)) {
                         errorLoopAborted.set(true)
                         runCatching { YoutubeDL.getInstance().destroyProcessById(procId) }
                         return@execute
@@ -1338,7 +1411,7 @@ object MediaRepository {
                 throw SocketTimeoutException(hint)
             }
             if (t !is YoutubeDL.CanceledException && t.message.isNullOrBlank() && capturedErrors.isNotEmpty()) {
-                throw IllegalStateException(capturedErrors.last())
+                throw IllegalStateException(capturedErrors.joinToString("\n"))
             }
             throw t
         } finally {
@@ -2039,7 +2112,10 @@ object MediaRepository {
     private fun ensureReady(context: Context) {
         val ready = KonMediaApp.ensureEngineReady(context.applicationContext)
         if (!ready) {
-            throw IllegalStateException("Engine not ready")
+            val detail = KonMediaApp.engineError.value?.takeIf { it.isNotBlank() }
+            throw IllegalStateException(
+                if (detail != null) "Engine not ready: $detail" else "Engine not ready"
+            )
         }
     }
 

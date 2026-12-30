@@ -41,8 +41,10 @@ class KonMediaApp : Application() {
         private const val UPDATE_INTERVAL_MS = 24L * 60L * 60L * 1000L
         private const val FORCE_UPDATE_COOLDOWN_MS = 60L * 60L * 1000L
         private const val DIRECT_YTDLP_URL = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp"
+        private const val BUNDLED_YTDLP_VERSION = "2026.12.12"
         private const val MIN_YTDLP_BYTES = 1_000_000L
         private val TAG_VERSION_REGEX = Regex("""/releases/download/([^/]+)/""")
+        private val ZIP_VERSION_REGEX = Regex("""__version__\s*=\s*['"]([^'"]+)['"]""")
 
         lateinit var instance: KonMediaApp
             private set
@@ -88,9 +90,26 @@ class KonMediaApp : Application() {
                         YoutubeDL.getInstance().init(appCtx)
                         ytdlInitialized = true
                     } catch (e: Throwable) {
-                        Log.e(TAG, "YoutubeDL init failed", e)
-                        err = e.message?.take(120) ?: "Engine init failed"
+                        Log.e(TAG, "YoutubeDL init failed, attempting clean self-repair", e)
+                        // One-shot recovery if an earlier extraction or update left corrupt files on disk.
+                        runCatching {
+                            File(appCtx.noBackupFilesDir, "youtubedl-android").deleteRecursively()
+                            appCtx.getSharedPreferences("youtubedl-android", Context.MODE_PRIVATE)
+                                .edit().clear().commit()
+                        }
+                        try {
+                            YoutubeDL.getInstance().init(appCtx)
+                            ytdlInitialized = true
+                        } catch (e2: Throwable) {
+                            Log.e(TAG, "YoutubeDL init failed after repair", e2)
+                            err = e2.message?.take(140) ?: e2.javaClass.simpleName
+                        }
                     }
+                }
+
+                if (ytdlInitialized) {
+                    runCatching { syncBundledYtdlpIfNewer(appCtx) }
+                        .onFailure { Log.w(TAG, "Bundled yt-dlp sync skipped", it) }
                 }
 
                 if (ytdlInitialized && !ffmpegInitialized) {
@@ -99,19 +118,108 @@ class KonMediaApp : Application() {
                         ffmpegInitialized = true
                     } catch (e: Throwable) {
                         Log.w(TAG, "FFmpeg init failed", e)
-                        err = e.message?.take(120) ?: "FFmpeg init failed"
+                        // Do not block downloads completely if FFmpeg fails; progressive MP4/M4A still works.
+                        if (err == null) {
+                            err = e.message?.take(120) ?: "FFmpeg init failed"
+                        }
                     }
                 }
 
-                _engineError.value = err
+                _engineError.value = if (ytdlInitialized) null else err
                 _engineReady.value = ytdlInitialized
                 return ytdlInitialized
             }
         }
 
-        fun getEngineVersion(ctx: Context): String? {
+        /** Offline self-upgrade from bundled res/raw/ytdlp (2026.12.12) so phones never get stuck on broken 2025.11.12. */
+        private fun syncBundledYtdlpIfNewer(ctx: Context) {
+            val targetFile = locateYtdlpBinary(ctx)
+            val diskVer = readZipappVersion(targetFile)
+            val validMagic = targetFile.exists() && targetFile.length() >= MIN_YTDLP_BYTES && hasValidYtdlpMagic(targetFile)
+            if (validMagic && !diskVer.isNullOrBlank() && compareYtdlpVersions(diskVer, BUNDLED_YTDLP_VERSION) >= 0) {
+                ctx.getSharedPreferences("youtubedl-android", Context.MODE_PRIVATE)
+                    .edit()
+                    .putString("dlpVersion", diskVer)
+                    .putString("dlpVersionName", diskVer)
+                    .apply()
+                return
+            }
+
+            synchronized(updateLock) {
+                val recheckVer = readZipappVersion(targetFile)
+                val recheckValid = targetFile.exists() && targetFile.length() >= MIN_YTDLP_BYTES && hasValidYtdlpMagic(targetFile)
+                if (recheckValid && !recheckVer.isNullOrBlank() && compareYtdlpVersions(recheckVer, BUNDLED_YTDLP_VERSION) >= 0) {
+                    return
+                }
+                val parent = targetFile.parentFile?.apply { mkdirs() } ?: return
+                val staged = File(parent, "${targetFile.name}.bundled")
+                try {
+                    ctx.resources.openRawResource(R.raw.ytdlp).use { input ->
+                        FileOutputStream(staged).use { output ->
+                            input.copyTo(output, bufferSize = 64 * 1024)
+                            output.flush()
+                        }
+                    }
+                    if (staged.length() < MIN_YTDLP_BYTES || !hasValidYtdlpMagic(staged)) {
+                        runCatching { staged.delete() }
+                        return
+                    }
+                    staged.setReadable(true, false)
+                    staged.setExecutable(true, false)
+                    if (!staged.renameTo(targetFile)) {
+                        staged.copyTo(targetFile, overwrite = true)
+                        staged.delete()
+                    }
+                    targetFile.setReadable(true, false)
+                    targetFile.setExecutable(true, false)
+                    ctx.getSharedPreferences("youtubedl-android", Context.MODE_PRIVATE)
+                        .edit()
+                        .putString("dlpVersion", BUNDLED_YTDLP_VERSION)
+                        .putString("dlpVersionName", BUNDLED_YTDLP_VERSION)
+                        .apply()
+                } finally {
+                    runCatching { staged.delete() }
+                }
+            }
+        }
+
+        private fun hasValidYtdlpMagic(file: File): Boolean {
             return runCatching {
-                val appCtx = ctx.applicationContext
+                val magic = ByteArray(2)
+                file.inputStream().use { it.read(magic) }
+                (magic[0] == 'P'.code.toByte() && magic[1] == 'K'.code.toByte()) ||
+                    (magic[0] == '#'.code.toByte() && magic[1] == '!'.code.toByte())
+            }.getOrDefault(false)
+        }
+
+        private fun readZipappVersion(file: File): String? {
+            if (!file.exists() || file.length() < MIN_YTDLP_BYTES) return null
+            return runCatching {
+                java.util.zip.ZipFile(file).use { zip ->
+                    val entry = zip.getEntry("yt_dlp/version.py") ?: return@use null
+                    val text = zip.getInputStream(entry).bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    ZIP_VERSION_REGEX.find(text)?.groupValues?.getOrNull(1)?.trim()
+                }
+            }.getOrNull()
+        }
+
+        private fun compareYtdlpVersions(a: String, b: String): Int {
+            val pa = a.split('.', '-', '_').map { it.toIntOrNull() ?: 0 }
+            val pb = b.split('.', '-', '_').map { it.toIntOrNull() ?: 0 }
+            val len = maxOf(pa.size, pb.size)
+            for (i in 0 until len) {
+                val va = pa.getOrElse(i) { 0 }
+                val vb = pb.getOrElse(i) { 0 }
+                if (va != vb) return va.compareTo(vb)
+            }
+            return 0
+        }
+
+        fun getEngineVersion(ctx: Context): String? {
+            val appCtx = ctx.applicationContext
+            val diskVer = readZipappVersion(locateYtdlpBinary(appCtx))
+            if (!diskVer.isNullOrBlank()) return diskVer
+            return runCatching {
                 if (!ytdlInitialized) {
                     val prefs = appCtx.getSharedPreferences("youtubedl-android", Context.MODE_PRIVATE)
                     return@runCatching prefs.getString("dlpVersionName", null)
@@ -156,9 +264,10 @@ class KonMediaApp : Application() {
                 throw IllegalStateException("Wi-Fi only — connect to Wi-Fi")
             }
             if (!ensureEngineReady(appCtx)) {
-                throw IllegalStateException("Engine not ready")
+                throw IllegalStateException(_engineError.value ?: "Engine not ready")
             }
             synchronized(updateLock) {
+                runCatching { syncBundledYtdlpIfNewer(appCtx) }
                 val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 val beforeVer = getEngineVersion(appCtx)
 

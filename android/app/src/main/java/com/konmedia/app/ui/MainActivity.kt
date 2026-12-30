@@ -823,7 +823,25 @@ class MainActivity : AppCompatActivity() {
         }
 
         val installedVer = KonMediaApp.getEngineVersion(this)
-        sheetBinding.tvUpdateStatus.text = if (!installedVer.isNullOrBlank()) "Engine · $installedVer" else "Engine"
+        val engineErr = KonMediaApp.engineError.value
+        sheetBinding.tvUpdateStatus.text = when {
+            !engineErr.isNullOrBlank() -> "Engine error · ${engineErr.take(30)}"
+            !installedVer.isNullOrBlank() -> "Engine · $installedVer"
+            else -> "Engine"
+        }
+
+        val lastErr = MediaRepository.readLastError(this)
+        if (!lastErr.isNullOrBlank()) {
+            sheetBinding.tvLastErrorText.text = lastErr.lineSequence().lastOrNull { it.isNotBlank() }?.take(120) ?: lastErr.take(120)
+            sheetBinding.rowLastError.visibility = View.VISIBLE
+            sheetBinding.rowLastError.setOnClickListener {
+                val clip = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                clip?.setPrimaryClip(android.content.ClipData.newPlainText("KON Media Error", lastErr))
+                Toast.makeText(this, "Error copied", Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            sheetBinding.rowLastError.visibility = View.GONE
+        }
 
         activeSettingsBinding = sheetBinding
         dialog.setOnDismissListener {
