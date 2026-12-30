@@ -1187,7 +1187,12 @@ func (e *MediaEngine) ResolveStream(rawURL string, isAudio bool) (string, string
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, "-g", "-f", format, "--no-playlist", "--no-warnings", u.String())
+	streamArgs := []string{"-g", "-f", format, "--no-playlist", "--no-warnings"}
+	if isYouTubeURL(u.String()) {
+		streamArgs = append(streamArgs, "--extractor-args", "youtube:player_client=default,ios_producer,-visionos")
+	}
+	streamArgs = append(streamArgs, u.String())
+	cmd := exec.CommandContext(ctx, bin, streamArgs...)
 	hideWindow(cmd)
 	out, err := cmd.Output()
 	if err != nil {
@@ -1857,20 +1862,23 @@ func buildDownloadAttempts(snap DownloadJob, hasFF, isYT bool) []ytdlpAttempt {
 		compatFmt = "best"
 	}
 
-	var ytArgs2, ytArgs3 []string
+	var ytArgs1, ytArgs2, ytArgs3 []string
 	if isYT {
-		ytArgs2 = []string{"--extractor-args", "youtube:player_client=android_vr,ios,mweb,tv,web"}
-		ytArgs3 = []string{"--extractor-args", "youtube:player_client=android,tv_embedded,web_embedded,web"}
+		// Upstream yt-dlp#18323: visionos intermittently throws HTTP 403; ios_producer keeps NO-JS Windows working while QuickJS/Node/Deno use tv_samsung.
+		ytArgs1 = []string{"--extractor-args", "youtube:player_client=default,ios_producer,-visionos"}
+		ytArgs2 = []string{"--extractor-args", "youtube:player_client=default,ios_producer,-visionos"}
+		ytArgs3 = []string{"--extractor-args", "youtube:player_client=tv_simply,default"}
 	}
 
 	return []ytdlpAttempt{
 		{
-			label:      "primary",
-			format:     primaryFmt,
-			concurrent: 4,
-			embedThumb: snap.EmbedThumb && hasFF,
-			embedSubs:  snap.EmbedSubs && !snap.Format.IsAudio && hasFF,
-			mergeMP4:   !snap.Format.IsAudio && hasFF,
+			label:         "primary",
+			format:        primaryFmt,
+			concurrent:    4,
+			embedThumb:    snap.EmbedThumb && hasFF,
+			embedSubs:     snap.EmbedSubs && !snap.Format.IsAudio && hasFF,
+			mergeMP4:      !snap.Format.IsAudio && hasFF,
+			extractorArgs: ytArgs1,
 		},
 		{
 			label:         "fallback-client",
@@ -1879,6 +1887,7 @@ func buildDownloadAttempts(snap DownloadJob, hasFF, isYT bool) []ytdlpAttempt {
 			embedThumb:    false,
 			embedSubs:     false,
 			mergeMP4:      !snap.Format.IsAudio && hasFF,
+			forceIPv4:     true,
 			extractorArgs: ytArgs2,
 			cleanPart:     true,
 		},
@@ -1998,11 +2007,12 @@ func (e *MediaEngine) runYtdlpAttempt(ctx context.Context, bin, ff string, live 
 		"--progress",
 		"--windows-filenames",
 		"--trim-filenames", "100",
-		"--retries", "10",
-		"--fragment-retries", "10",
-		"--file-access-retries", "5",
-		"--retry-sleep", "exp=1:15",
-		"--socket-timeout", "30",
+		"--retries", "2",
+		"--fragment-retries", "2",
+		"--extractor-retries", "2",
+		"--file-access-retries", "3",
+		"--retry-sleep", "exp=1:5",
+		"--socket-timeout", "15",
 		"--concurrent-fragments", strconv.Itoa(att.concurrent),
 	}
 	if att.geoBypass {

@@ -1001,6 +1001,9 @@ func (e *MediaEngine) MatchSpotifyTrack(rawURL, hintTitle string) (*SpotifyMatch
 	if minBackupScore < 45 {
 		minBackupScore = 45
 	}
+	if minBackupScore > 90 {
+		minBackupScore = 90
+	}
 	for _, c := range ranked {
 		if len(verified) == 0 {
 			verified = append(verified, c)

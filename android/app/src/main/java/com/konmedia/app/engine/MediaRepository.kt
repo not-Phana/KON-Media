@@ -486,10 +486,19 @@ object MediaRepository {
                 "best[ext=mp4][vcodec^=avc1]/best[ext=mp4]/best[protocol^=m3u8]/best"
         }
 
+        val ytdlpCacheDir = File(context.applicationContext.cacheDir, "ytdlp_cache").apply { mkdirs() }
+        val isYt = extractYouTubeId(cleanUrl) != null ||
+            cleanUrl.contains("youtube.com", ignoreCase = true) ||
+            cleanUrl.contains("youtu.be", ignoreCase = true)
+
         val request = YoutubeDLRequest(cleanUrl).apply {
             addOption("--no-playlist")
             addOption("--no-warnings")
+            addOption("--cache-dir", ytdlpCacheDir.absolutePath)
             addOption("--socket-timeout", "10")
+            if (isYt) {
+                addOption("--extractor-args", "youtube:player_client=default,ios_producer,-visionos")
+            }
             addOption("-f", selector)
         }
 
@@ -619,7 +628,7 @@ object MediaRepository {
             } else {
                 var resultFile: File? = null
                 var lastErr: Throwable? = null
-                val attemptUrls = (listOf(activeJob.url) + spotifyBackups).take(2)
+                val attemptUrls = (listOf(activeJob.url) + spotifyBackups).take(4)
                 for ((idx, candUrl) in attemptUrls.withIndex()) {
                     if (checkWifiBlocked(appCtx, job.id) || isStopped(job.id)) break
                     if (idx > 0) {
@@ -632,7 +641,7 @@ object MediaRepository {
                                 thumbnailUrl = activeJob.thumbnailUrl,
                                 status = DownloadStatus.DOWNLOADING,
                                 progress = 0f,
-                                speedText = "Trying backup match…",
+                                speedText = "Trying backup match ${idx + 1}/${attemptUrls.size}…",
                                 etaText = "",
                                 error = null
                             )
@@ -649,17 +658,23 @@ object MediaRepository {
                         lastErr = t
                         val msgLow = t.message.orEmpty().lowercase(Locale.US)
                         val isVideoSpecific = "unavailable" in msgLow ||
+                            "not available" in msgLow ||
                             "private video" in msgLow ||
                             "removed" in msgLow ||
                             "deleted" in msgLow ||
-                            "not available in your country" in msgLow ||
                             "region" in msgLow ||
                             "copyright" in msgLow ||
                             "age" in msgLow ||
+                            "drm" in msgLow ||
+                            "403" in msgLow ||
+                            "forbidden" in msgLow ||
                             "404" in msgLow ||
+                            "sign in" in msgLow ||
+                            "bot" in msgLow ||
                             "members-only" in msgLow ||
                             "requested format" in msgLow ||
-                            "no video formats" in msgLow
+                            "no video formats" in msgLow ||
+                            "empty" in msgLow
                         if (!isVideoSpecific) break
                     }
                 }
@@ -956,17 +971,20 @@ object MediaRepository {
 
         KonMediaApp.beginEngineUse()
         try {
-            for (attempt in 0..1) {
+            var attempt = 0
+            while (attempt <= 2) {
                 if (checkWifiBlocked(context, job.id) || isStopped(job.id)) return null
-                if (attempt == 1) {
+                if (attempt >= 1) {
                     val errLower = lastError?.message.orEmpty().lowercase(Locale.US)
-                    // Only attempt engine update if error suggests outdated extractor, and cooldown allows
-                    if ("403" in errLower || "unable to extract" in errLower || "nsig" in errLower || "n challenge" in errLower || "ejs" in errLower) {
+                    val engineVer = KonMediaApp.getEngineVersion(context).orEmpty()
+                    val engineOutdated = engineVer.isBlank() || engineVer.startsWith("2024.") || engineVer.startsWith("2025.")
+                    // Only block mid-download for an engine update when yt-dlp is genuinely old (<2026) and error warrants it.
+                    if (attempt == 1 && engineOutdated && ("403" in errLower || "unable to extract" in errLower || "nsig" in errLower || "n challenge" in errLower || "ejs" in errLower)) {
                         onProgress(
                             job.copy(
                                 status = DownloadStatus.DOWNLOADING,
                                 progress = resumePct,
-                                speedText = "Switching method…",
+                                speedText = "Updating engine…",
                                 etaText = "",
                                 error = null
                             )
@@ -977,7 +995,7 @@ object MediaRepository {
                             job.copy(
                                 status = DownloadStatus.DOWNLOADING,
                                 progress = resumePct,
-                                speedText = "Retrying stream…",
+                                speedText = if (attempt == 1) "Switching route…" else "Trying backup route…",
                                 etaText = "",
                                 error = null
                             )
@@ -985,6 +1003,7 @@ object MediaRepository {
                     }
                     if (checkWifiBlocked(context, job.id) || isStopped(job.id)) return null
                     val needCacheReset = "403" in errLower ||
+                        "forbidden" in errLower ||
                         "nsig" in errLower ||
                         "signature" in errLower ||
                         "unable to extract" in errLower ||
@@ -995,6 +1014,7 @@ object MediaRepository {
                     // Delete incompatible .part only when switching away from a broken format/403/416 stream.
                     // Plain timeouts keep .part intact so resume picks up at 50%.
                     val needCleanPart = "403" in errLower ||
+                        "forbidden" in errLower ||
                         "requested format" in errLower ||
                         "no video formats" in errLower ||
                         "416" in errLower ||
@@ -1008,18 +1028,21 @@ object MediaRepository {
                 }
 
                 try {
-                    val switchingFormat = attempt == 1 && (
-                        "403" in lastError?.message.orEmpty().lowercase(Locale.US) ||
-                            "requested format" in lastError?.message.orEmpty().lowercase(Locale.US) ||
-                            "no video formats" in lastError?.message.orEmpty().lowercase(Locale.US) ||
-                            "sabr" in lastError?.message.orEmpty().lowercase(Locale.US)
+                    val prevErrLower = lastError?.message.orEmpty().lowercase(Locale.US)
+                    val switchingFormat = attempt >= 1 && (
+                        "403" in prevErrLower ||
+                            "forbidden" in prevErrLower ||
+                            "requested format" in prevErrLower ||
+                            "no video formats" in prevErrLower ||
+                            "sabr" in prevErrLower ||
+                            "empty" in prevErrLower
                         )
                     return runYoutubeDlOnce(
                         context = context,
                         job = job,
                         tmpDir = tmpDir,
                         cacheDir = ytdlpCacheDir,
-                        useIpv4 = forceIpv4 || attempt == 1,
+                        useIpv4 = forceIpv4 || attempt >= 1,
                         useFallbackFormat = switchingFormat,
                         enableRemoteEjs = needRemoteEjs,
                         attempt = attempt,
@@ -1036,8 +1059,16 @@ object MediaRepository {
                     if (isOnWifi(context) && ("timed out" in lower || "timeout" in lower || "no progress" in lower || "unreachable" in lower)) {
                         forceIpv4 = true
                     }
-                    val retryable = attempt == 0 && (
+                    val isPermanent = "private video" in lower ||
+                        "removed" in lower ||
+                        "deleted" in lower ||
+                        "copyright" in lower ||
+                        "members-only" in lower
+                    val retryable = !isPermanent && attempt < 2 && (
                         "403" in lower ||
+                            "forbidden" in lower ||
+                            "429" in lower ||
+                            "503" in lower ||
                             "sabr" in lower ||
                             "n challenge" in lower ||
                             "nsig" in lower ||
@@ -1045,15 +1076,33 @@ object MediaRepository {
                             "signature" in lower ||
                             "no video formats" in lower ||
                             "requested format" in lower ||
+                            "no player clients" in lower ||
                             "unable to extract" in lower ||
                             "downloaded file is empty" in lower ||
+                            "empty" in lower ||
+                            "unavailable" in lower ||
+                            "not available" in lower ||
+                            "sign in" in lower ||
+                            "bot" in lower ||
                             "timed out" in lower ||
                             "timeout" in lower ||
                             "no progress" in lower ||
+                            "connection reset" in lower ||
+                            "broken pipe" in lower ||
+                            "incomplete read" in lower ||
                             "network is unreachable" in lower ||
                             "file missing" in lower
                         )
                     if (!retryable) throw t
+                    // Skip retrying identical default,ios_producer,-visionos client on unavailability/bot/missing-client errors.
+                    val jumpToBackupClient = attempt == 0 && (
+                        "unavailable" in lower ||
+                            "not available" in lower ||
+                            "sign in" in lower ||
+                            "bot" in lower ||
+                            "no player clients" in lower
+                        )
+                    attempt = if (jumpToBackupClient) 2 else attempt + 1
                 }
             }
         } finally {
@@ -1106,9 +1155,13 @@ object MediaRepository {
             addOption("--retries", "1")
             addOption("--fragment-retries", "1")
             addOption("--extractor-retries", "1")
-            if (isYt && attempt == 1) {
-                // Rotate away from default client when attempt 0 hit 403/SABR/format errors (avoiding android_vr/ios 2026 regressions).
-                addOption("--extractor-args", "youtube:player_client=android,web_safari,mweb,web")
+            if (isYt) {
+                // Upstream yt-dlp#18323: visionos intermittently throws HTTP 403; use QuickJS (tv_samsung) + ios_producer first, then tv_simply,default only as last resort.
+                val clientArg = when (attempt) {
+                    0, 1 -> "youtube:player_client=default,ios_producer,-visionos"
+                    else -> "youtube:player_client=tv_simply,default"
+                }
+                addOption("--extractor-args", clientArg)
             }
             if (enableRemoteEjs) {
                 addOption("--remote-components", "ejs:github")
@@ -1134,6 +1187,7 @@ object MediaRepository {
         val initialStatusText = when {
             isResume -> "Resuming…"
             attempt == 0 -> "Connecting…"
+            attempt == 1 -> "Switching route…"
             else -> "Trying backup route…"
         }
 
@@ -1163,7 +1217,7 @@ object MediaRepository {
                 val now = System.currentTimeMillis()
                 val idleMs = now - lastActivityMs.get()
                 val totalMs = now - startedMs
-                val stuckStarting = !sawRealProgress.get() && totalMs >= 35_000L
+                val stuckStarting = !sawRealProgress.get() && totalMs >= 45_000L
                 val stuckMidDownload = sawRealProgress.get() && idleMs >= 25_000L
                 if (stuckStarting || stuckMidDownload) {
                     if (!isStopped(job.id)) {
@@ -1220,7 +1274,7 @@ object MediaRepository {
                 } else if (lastPercent <= 0f && text.isNotEmpty() && !isErrorOrRetryLine) {
                     lastSpeed = when {
                         "extracting" in lower || "downloading webpage" in lower -> "Finding video…"
-                        "downloading player" in lower || "solving" in lower -> "Preparing stream…"
+                        "downloading player" in lower || "solving" in lower || "jsc" in lower || "javascript" in lower -> "Preparing stream…"
                         "downloading m3u8" in lower || "downloading api" in lower -> "Loading quality…"
                         "downloading" in lower && "ejs" in lower -> "Preparing solver…"
                         "destination:" in lower -> "Starting download…"

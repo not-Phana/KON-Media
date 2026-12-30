@@ -99,7 +99,7 @@ object ImageCache {
                 connectTimeout = 5_000
                 readTimeout = 7_000
                 instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "KON-Media-Android/1.22")
+                setRequestProperty("User-Agent", "KON-Media-Android/1.23")
             }
             connection = conn
             if (conn.responseCode !in 200..299) return null
