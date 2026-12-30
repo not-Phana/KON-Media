@@ -37,10 +37,19 @@ class DownloadService : Service() {
     private val runningJobIds: MutableSet<String> = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap())
     private var connectivityManager: android.net.ConnectivityManager? = null
     private var networkCallback: android.net.ConnectivityManager.NetworkCallback? = null
+    private var lastWifiAutoPauseMs = 0L
 
     private fun currentMaxWorkers(): Int {
         val appCtx = applicationContext
-        return if (MediaRepository.isOnWifi(appCtx) && !AppPrefs(appCtx).dataSaver) 3 else 2
+        return if (MediaRepository.isOnWifi(appCtx) && !AppPrefs(appCtx).dataSaver) 2 else 1
+    }
+
+    private fun hasValidatedWifi(): Boolean {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager ?: return false
+        val network = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(network) ?: return false
+        return MediaRepository.isOnWifi(applicationContext) &&
+            caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
     }
 
     override fun onCreate() {
@@ -100,13 +109,16 @@ class DownloadService : Service() {
     private fun enforceWifiOnlyIfNeeded(): Boolean {
         if (!AppPrefs(applicationContext).wifiOnly) return false
         if (MediaRepository.isOnWifi(applicationContext)) return false
+        lastWifiAutoPauseMs = System.currentTimeMillis()
         pauseAllForWifi()
         return true
     }
 
     private fun autoResumeWifiPausedIfReady() {
         val appCtx = applicationContext
-        if (!MediaRepository.isOnWifi(appCtx)) return
+        if (!hasValidatedWifi()) return
+        // Debounce rapid RSSI/capability flapping so Wi-Fi-only jobs never bounce between paused and queued.
+        if (lastWifiAutoPauseMs > 0L && System.currentTimeMillis() - lastWifiAutoPauseMs < 6_000L) return
         val resumedIds = ArrayList<String>()
         val updatedList = _jobs.updateAndGet { list ->
             list.map { existing ->
