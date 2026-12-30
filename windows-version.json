@@ -1,0 +1,11 @@
+{
+  "app": "KON Media",
+  "platform": "windows-amd64",
+  "version": "7.7.0",
+  "sizeBytes": 8352768,
+  "sha256": "19df365cdcb2e8c406689c4d2c11e74529aca6be508d8e311a018d03d1a8f364",
+  "downloadUrl": "https://github.com/not-Phana/KON-Media/raw/windows/KON-Media.exe",
+  "sourceCommit": "50e444d",
+  "builtAt": "2026-12-30T13:24:57Z",
+  "notes": "Fixed YouTube visionos HTTP 403 bug (upstream yt-dlp#18323) and outdated android_vr/ios/mweb/web fallbacks across downloads and streams using default,ios_producer,-visionos (works with or without a JS runtime) and tv_simply,default backup route; tightened yt-dlp retries from 10 to 2 to stop long retry loops; capped Spotify backup score floor at 90 so exact-duration studio/lyric mirrors are kept when official uploads fail."
+}
