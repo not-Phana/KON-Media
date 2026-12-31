@@ -743,8 +743,7 @@ object SpotifyResolver {
         }
 
         val best = ranked[0]
-        // Official Artist/Topic/VEVO uploads get +50-60 bonus points; cap the backup floor so exact-duration mirrors (e.g. lyric uploads scoring ~120-135) remain eligible when official uploads fail.
-        val minBackupScore = minOf(maxOf(best.score - 45, 45), 90)
+        val minBackupScore = maxOf(best.score - 45, 45)
         val verified = mutableListOf<SpotifyCandidate>()
         for (c in ranked) {
             if (verified.isEmpty()) {
