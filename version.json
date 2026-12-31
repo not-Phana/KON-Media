@@ -1,0 +1,29 @@
+{
+  "versionCode": 28,
+  "versionName": "1.19.0-r2",
+  "arm64Url": "https://github.com/not-Phana/KON-Media/raw/apk/KON-Media-arm64.apk",
+  "armv7Url": "https://github.com/not-Phana/KON-Media/raw/apk/KON-Media-armv7.apk",
+  "arm64Size": 61782481,
+  "armv7Size": 55129669,
+  "arm64Sha256": "d8ae7c8a66580b4463d0deeaa1d2cafc7f4bfbbbc37ce45d8b56db32b2970711",
+  "armv7Sha256": "bdb03dd9f29216feac9a4778002958ca7453ff7ea131762b34376eb4bcc1cbe0",
+  "arm64Deltas": [
+    {
+      "fromVersionCode": 27,
+      "fromSha256": "5480ed30f4bc19a218fff3de39f7ce5fb2aeedba4357c00dc0f948969ba84e96",
+      "url": "https://github.com/not-Phana/KON-Media/raw/apk/KON-Media-arm64-27-to-28.delta",
+      "size": 2868553,
+      "sha256": "272022adfdd960edae8f6e7f12f8dc9463fb70efa975477b53019f481cba4284"
+    }
+  ],
+  "armv7Deltas": [
+    {
+      "fromVersionCode": 27,
+      "fromSha256": "8bb73e0820b4edee6f71c26d46f94aa12b76455f6ab67888c806dad2e6fc660e",
+      "url": "https://github.com/not-Phana/KON-Media/raw/apk/KON-Media-armv7-27-to-28.delta",
+      "size": 2868546,
+      "sha256": "9b4ed1a76012157553a21c9d13ee38eee7dc9ced892d6601b44d445508e1c054"
+    }
+  ],
+  "notes": "Restored exact v1.19.0 Android codebase (commit 896b451). Built as v1.19.0-r2 (versionCode 28) with the same signing key so it installs cleanly over v1.20.0-r2 via Settings -> Update without uninstalling. Delta from v1.20.0-r2 saves ~95% data (2.7 MB)."
+}
