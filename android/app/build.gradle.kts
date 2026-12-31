@@ -11,8 +11,8 @@ android {
         applicationId = "com.konmedia.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 27
-        versionName = "1.20.0-r2"
+        versionCode = 28
+        versionName = "1.19.0-r2"
     }
 
     splits {

@@ -251,20 +251,6 @@ object MediaRepository {
                         } else {
                             ""
                         }
-                        var officialArtist = false
-                        var verified = false
-                        val badges = vr.optJSONArray("ownerBadges")
-                        if (badges != null) {
-                            for (bi in 0 until badges.length()) {
-                                val tip = badges.optJSONObject(bi)
-                                    ?.optJSONObject("metadataBadgeRenderer")
-                                    ?.optString("tooltip")
-                                    .orEmpty()
-                                    .lowercase(Locale.US)
-                                if ("official artist" in tip) officialArtist = true
-                                if ("verified" in tip) verified = true
-                            }
-                        }
                         out.add(
                             SearchResult(
                                 id = id,
@@ -272,9 +258,7 @@ object MediaRepository {
                                 uploader = uploader,
                                 durationSec = parseDurationText(durText),
                                 thumbnailUrl = normalizeThumbnail(rawThumb.ifEmpty { null }, id),
-                                url = "https://www.youtube.com/watch?v=$id",
-                                officialArtist = officialArtist,
-                                verified = verified
+                                url = "https://www.youtube.com/watch?v=$id"
                             )
                         )
                     }
@@ -397,14 +381,13 @@ object MediaRepository {
             }
             val title = SpotifyResolver.formatDisplayTitle(match.track.artist, match.track.title)
                 .ifBlank { match.matchedTitle }
-            val canonUrl = SpotifyResolver.parseSpotifyRef(cleanUrl)?.canonicalUrl ?: cleanUrl
             return@withContext MediaInfo(
                 id = match.track.id.ifBlank { match.matchedId },
                 title = title,
                 uploader = match.track.artist.ifBlank { match.uploader },
                 durationSec = if (match.track.durationSec > 0L) match.track.durationSec else match.durationSec,
                 thumbnailUrl = match.track.thumbnailUrl,
-                url = canonUrl,
+                url = match.matchedUrl,
                 formats = spotifyAudioFormats()
             )
         }
@@ -559,7 +542,7 @@ object MediaRepository {
                 progress = latestProgress,
                 speedText = when {
                     isResume -> "Resuming…"
-                    SpotifyResolver.isSpotifyUrl(activeJob.url) -> "Matching exact song…"
+                    SpotifyResolver.isSpotifyUrl(activeJob.url) -> "Matching song…"
                     else -> ""
                 },
                 etaText = "",
@@ -567,8 +550,7 @@ object MediaRepository {
             )
             emitProgress(startState)
 
-            // Lazily match Spotify tracks to ranked verified YouTube audio candidates (cache hit = 0ms)
-            val spotifyBackups = mutableListOf<String>()
+            // Lazily match Spotify tracks to the best YouTube audio stream inside the download worker
             if (SpotifyResolver.isSpotifyUrl(activeJob.url)) {
                 val match = SpotifyResolver.matchTrack(activeJob.url, activeJob.title) { q, lim ->
                     search(appCtx, q, lim)
@@ -593,11 +575,6 @@ object MediaRepository {
                     format = effectiveFormat,
                     thumbnailUrl = activeJob.thumbnailUrl ?: match.track.thumbnailUrl
                 )
-                match.candidates.forEach { c ->
-                    if (c.url.isNotBlank() && c.url != match.matchedUrl) {
-                        spotifyBackups.add(c.url)
-                    }
-                }
                 emitProgress(
                     job.copy(
                         title = activeJob.title,
@@ -613,45 +590,10 @@ object MediaRepository {
             }
 
             val directExt = getUrlExtension(activeJob.url)
-            val downloadedFile: File? = if (directExt != null && directExt in DIRECT_DOWNLOAD_EXTS) {
+            val downloadedFile = if (directExt != null && directExt in DIRECT_DOWNLOAD_EXTS) {
                 downloadDirectHttp(appCtx, activeJob, tmpDir, directExt, isResume, emitProgress)
             } else {
-                var resultFile: File? = null
-                var lastErr: Throwable? = null
-                val attemptUrls = listOf(activeJob.url) + spotifyBackups
-                for ((idx, candUrl) in attemptUrls.withIndex()) {
-                    if (checkWifiBlocked(appCtx, job.id) || isStopped(job.id)) break
-                    if (idx > 0) {
-                        latestProgress = 0f
-                        tmpDir.listFiles()?.forEach { runCatching { it.deleteRecursively() } }
-                        emitProgress(
-                            job.copy(
-                                title = activeJob.title,
-                                format = activeJob.format,
-                                thumbnailUrl = activeJob.thumbnailUrl,
-                                status = DownloadStatus.DOWNLOADING,
-                                progress = 0f,
-                                speedText = "Trying match ${idx + 1}/${attemptUrls.size}…",
-                                etaText = "",
-                                error = null
-                            )
-                        )
-                    }
-                    try {
-                        val candJob = activeJob.copy(url = candUrl)
-                        resultFile = downloadWithYoutubeDl(appCtx, candJob, tmpDir, isResume && idx == 0, emitProgress)
-                        if (resultFile != null) break
-                    } catch (ce: CancellationException) {
-                        throw ce
-                    } catch (t: Throwable) {
-                        if (checkWifiBlocked(appCtx, job.id) || isStopped(job.id) || t is YoutubeDL.CanceledException) throw t
-                        lastErr = t
-                    }
-                }
-                if (resultFile == null && lastErr != null && !checkWifiBlocked(appCtx, job.id) && !isStopped(job.id)) {
-                    throw lastErr
-                }
-                resultFile
+                downloadWithYoutubeDl(appCtx, activeJob, tmpDir, isResume, emitProgress)
             }
 
             currentCoroutineContext().ensureActive()
@@ -1037,12 +979,10 @@ object MediaRepository {
                 addOption("--force-ipv4")
             }
             if (job.format.isAudio) {
-                if (KonMediaApp.isFfmpegReady()) {
-                    addOption("-x")
-                    addOption("--audio-format", job.format.ext.lowercase(Locale.US))
-                    addOption("--audio-quality", "0")
-                }
-            } else if (KonMediaApp.isFfmpegReady()) {
+                addOption("-x")
+                addOption("--audio-format", job.format.ext.lowercase(Locale.US))
+                addOption("--audio-quality", "0")
+            } else {
                 addOption("--merge-output-format", "mp4")
             }
         }

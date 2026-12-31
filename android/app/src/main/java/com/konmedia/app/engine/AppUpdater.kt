@@ -66,7 +66,7 @@ object AppUpdater {
         "https://github.com/not-Phana/KON-Media/raw/apk/KON-Media-armv7.apk"
     private const val MIN_APK_BYTES = 5L * 1024L * 1024L
     private const val MAX_REDIRECTS = 8
-    private const val USER_AGENT = "KON-Media-Updater/1.20"
+    private const val USER_AGENT = "KON-Media-Updater/1.19"
 
     @Volatile
     var latestInfo: AppUpdateInfo? = null
